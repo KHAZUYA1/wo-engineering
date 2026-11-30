@@ -50,6 +50,8 @@ import {
   HelpCircle,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 const DEFAULT_DEPARTMENTS = [
@@ -280,7 +282,7 @@ function getEmbeddableVideoInfo(rawUrl) {
   if (!url) return { type: "none", src: "" };
 
   const ytMatch = url.match(
-    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{6,})/
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{6,})/,
   );
   if (ytMatch?.[1]) {
     return {
@@ -329,11 +331,14 @@ function CalmCard({ children, className = "", motionMode = "3d-dynamic" }) {
   );
 }
 
-function FuturisticBackdrop({ activeTheme, settings }) {
-  const overlayOpacity = Math.min(
-    0.92,
-    Math.max(0.1, (settings.bgOverlayOpacity ?? 55) / 100)
-  );
+function FuturisticBackdrop({
+  activeTheme,
+  settings,
+  photoOnlyMode = false,
+}) {
+  const overlayOpacity = photoOnlyMode
+    ? 0
+    : Math.min(0.92, Math.max(0.1, (settings.bgOverlayOpacity ?? 55) / 100));
   const motionMode = settings.motionMode || "3d-dynamic";
 
   return (
@@ -368,22 +373,24 @@ function FuturisticBackdrop({ activeTheme, settings }) {
 
       {settings.customBgImageDataUrl && (
         <div
-          className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat scale-102 transition-all duration-500 pointer-events-none"
+          className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat transition-all duration-500 pointer-events-none"
           style={{
             backgroundImage: `url("${settings.customBgImageDataUrl}")`,
           }}
         />
       )}
 
-      <div
-        className="fixed inset-0 z-0 pointer-events-none transition-opacity duration-300"
-        style={{
-          backgroundColor: settings.customBgColor || "#04131c",
-          opacity: settings.customBgImageDataUrl ? overlayOpacity : 0.45,
-        }}
-      />
+      {overlayOpacity > 0 && (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none transition-opacity duration-300"
+          style={{
+            backgroundColor: settings.customBgColor || "#04131c",
+            opacity: settings.customBgImageDataUrl ? overlayOpacity : 0.45,
+          }}
+        />
+      )}
 
-      {settings.bgStyle !== "solid" && motionMode !== "lite" && (
+      {!photoOnlyMode && settings.bgStyle !== "solid" && motionMode !== "lite" && (
         <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
           <div
             className={`w-96 h-96 rounded-full blur-3xl ${activeTheme.glowA} animate-glow-a absolute -top-24 -left-24`}
@@ -406,7 +413,7 @@ function FuturisticBackdrop({ activeTheme, settings }) {
         </div>
       )}
 
-      {settings.bgStyle === "grid" && (
+      {!photoOnlyMode && settings.bgStyle === "grid" && (
         <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
           <div
             className="w-full h-full opacity-20"
@@ -459,6 +466,9 @@ export default function App() {
   const [isLoadingDb, setIsLoadingDb] = useState(true);
   const [dbError, setDbError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Mode lihat foto background saja di halaman login
+  const [loginPhotoOnly, setLoginPhotoOnly] = useState(false);
 
   // Pusat Bantuan FAQ di Footer
   const [faqOpen, setFaqOpen] = useState(false);
@@ -523,10 +533,10 @@ export default function App() {
 
   useEffect(() => {
     setVideoTitleDraft(
-      settings.videoChannelTitle || DEFAULT_SETTINGS.videoChannelTitle
+      settings.videoChannelTitle || DEFAULT_SETTINGS.videoChannelTitle,
     );
     setVideoDescDraft(
-      settings.videoChannelDesc || DEFAULT_SETTINGS.videoChannelDesc
+      settings.videoChannelDesc || DEFAULT_SETTINGS.videoChannelDesc,
     );
     setVideoUrlDraft(settings.videoChannelUrl || "");
   }, [settings]);
@@ -574,7 +584,7 @@ export default function App() {
           ...docSnap.data(),
         }));
         list.sort((a, b) =>
-          (b.createdAt || "").localeCompare(a.createdAt || "")
+          (b.createdAt || "").localeCompare(a.createdAt || ""),
         );
         setTickets(list);
         setIsLoadingDb(false);
@@ -583,10 +593,10 @@ export default function App() {
       (err) => {
         console.error("Firestore error:", err);
         setDbError(
-          "Gagal terhubung ke database Cloud Firestore. Periksa koneksi internet atau aturan Firestore."
+          "Gagal terhubung ke database Cloud Firestore. Periksa koneksi internet atau aturan Firestore.",
         );
         setIsLoadingDb(false);
-      }
+      },
     );
 
     return () => unsubscribe();
@@ -610,7 +620,7 @@ export default function App() {
             newSettings.videoChannelDesc || DEFAULT_SETTINGS.videoChannelDesc,
           videoUrl: newSettings.videoChannelUrl || "",
           updatedAt: new Date().toLocaleString("id-ID"),
-        })
+        }),
       );
     } catch {
       // abaikan
@@ -625,7 +635,7 @@ export default function App() {
           "public",
           "data",
           "adAnnouncement",
-          "main"
+          "main",
         ),
         {
           bannerText:
@@ -638,7 +648,7 @@ export default function App() {
           videoUrl: newSettings.videoChannelUrl || "",
           updatedAt: new Date().toLocaleString("id-ID"),
         },
-        { merge: true }
+        { merge: true },
       );
     } catch {
       // abaikan
@@ -648,7 +658,7 @@ export default function App() {
   const openWhatsAppNotification = (text) => {
     const phone = (settings.targetWhatsapp || "6282270189045").replace(
       /\D/g,
-      ""
+      "",
     );
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
     window.open(url, "_blank", "noopener,noreferrer");
@@ -657,7 +667,7 @@ export default function App() {
   const openCustomerServiceWhatsApp = () => {
     const phone = (settings.targetWhatsapp || "6282270189045").replace(
       /\D/g,
-      ""
+      "",
     );
     const msg = `Halo CS ${settings.companyName || "PT. Sino Indah Jaya"}, saya ingin bertanya terkait ${
       settings.appTitle || "Engineering Work Order"
@@ -665,7 +675,7 @@ export default function App() {
     window.open(
       `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,
       "_blank",
-      "noopener,noreferrer"
+      "noopener,noreferrer",
     );
   };
 
@@ -673,7 +683,7 @@ export default function App() {
     const email = settings.targetEmail || "yuda@pgcm.co.kr";
     const subject = `[WO Engineering] ${ticket.id} - ${ticket.department} (${ticket.priority} | ${ticket.status})`;
     const mailto = `mailto:${email}?subject=${encodeURIComponent(
-      subject
+      subject,
     )}&body=${encodeURIComponent(text)}`;
     window.location.href = mailto;
   };
@@ -689,7 +699,9 @@ export default function App() {
 
     if (loginRole === "admin") {
       if (loginPin !== settings.adminPin) {
-        setLoginError("Password / PIN Admin salah. Periksa kembali di menu Setting.");
+        setLoginError(
+          "Password / PIN Admin salah. Periksa kembali di menu Setting.",
+        );
         return;
       }
       setSession({
@@ -710,6 +722,7 @@ export default function App() {
     setSession(null);
     setLoginPin("");
     setLoginError("");
+    setLoginPhotoOnly(false);
   };
 
   const activeQueue = useMemo(() => {
@@ -732,7 +745,7 @@ export default function App() {
 
   const completedTickets = useMemo(
     () => tickets.filter((t) => t.status === "Done"),
-    [tickets]
+    [tickets],
   );
 
   const filteredTickets = useMemo(() => {
@@ -828,36 +841,53 @@ export default function App() {
         cleanDesc.length > 75 ? `${cleanDesc.slice(0, 75)}...` : cleanDesc;
       const isExistingTicket = Boolean(editingTicket?.id);
 
-      if (isExistingTicket) {
-        const updatedFields = {
-          department: payload.department || "PRODUKSI",
-          requesterName: payload.requesterName.trim(),
-          requesterNip: (payload.requesterNip || "").trim(),
-          section: (payload.section || payload.lineLocation || "").trim(),
-          jobType: payload.jobType || "Repair",
-          reqSupervisor: (payload.reqSupervisor || "").trim(),
-          reqChief: (payload.reqChief || "").trim(),
-          reqManager: (payload.reqManager || "").trim(),
-          reqGm: (payload.reqGm || "").trim(),
-          divisionHeadSignedBy:
-            (payload.reqGm || "").trim() ||
-            (payload.reqManager || "").trim() ||
-            (payload.reqChief || "").trim() ||
-            (payload.reqSupervisor || "").trim() ||
-            "TTD Manual Pada Form Cetak",
-          title: summaryTitle,
-          category: payload.category || "Mechanical",
-          lineLocation: (
-            payload.lineLocation ||
-            payload.section ||
-            "-"
-          ).trim(),
-          photoDataUrl: payload.photoDataUrl || "",
-          description: cleanDesc,
-        };
+      const sharedFormFields = {
+        department: payload.department || "PRODUKSI",
+        requesterName: payload.requesterName.trim(),
+        requesterNip: (payload.requesterNip || "").trim(),
+        section: (payload.section || payload.lineLocation || "").trim(),
+        jobType: payload.jobType || "Repair",
+        reqSupervisor: (payload.reqSupervisor || "").trim(),
+        reqChief: (payload.reqChief || "").trim(),
+        reqManager: (payload.reqManager || "").trim(),
+        reqGm: (payload.reqGm || "").trim(),
+        divisionHeadSignedBy:
+          (payload.reqGm || "").trim() ||
+          (payload.reqManager || "").trim() ||
+          (payload.reqChief || "").trim() ||
+          (payload.reqSupervisor || "").trim() ||
+          "TTD Manual Pada Form Cetak",
+        title: summaryTitle,
+        category: payload.category || "Mechanical",
+        lineLocation: (payload.lineLocation || payload.section || "-").trim(),
+        layoutNote: (payload.layoutNote || "").trim(),
+        photoDataUrl: payload.photoDataUrl || "",
+        description: cleanDesc,
+        receiverName: (payload.receiverName || "").trim(),
+        receivedDate: (payload.receivedDate || "").trim(),
+        receivedTime: (payload.receivedTime || "").trim(),
+        engAdmin: (payload.engAdmin || "").trim(),
+        engSupervisor: (payload.engSupervisor || "").trim(),
+        engChief: (payload.engChief || "").trim(),
+        engManagerHrd: (payload.engManagerHrd || "").trim(),
+        executorType: payload.executorType || "Team Engineer",
+        manPowerLogs: Array.isArray(payload.manPowerLogs)
+          ? payload.manPowerLogs
+          : [],
+        materialLogs: Array.isArray(payload.materialLogs)
+          ? payload.materialLogs
+          : [],
+        vendorSectionHead: (payload.vendorSectionHead || "").trim(),
+        vendorProjectHead: (payload.vendorProjectHead || "").trim(),
+        vendorName: (payload.vendorName || "").trim(),
+      };
 
-        await updateDoc(doc(db, COLLECTION_NAME, editingTicket.id), updatedFields);
-        const updatedTicket = { ...editingTicket, ...updatedFields };
+      if (isExistingTicket) {
+        await updateDoc(
+          doc(db, COLLECTION_NAME, editingTicket.id),
+          sharedFormFields,
+        );
+        const updatedTicket = { ...editingTicket, ...sharedFormFields };
         setIsCreateOpen(false);
         setEditingTicket(null);
         setPreviewTicket(updatedTicket);
@@ -871,9 +901,11 @@ export default function App() {
 
       const now = new Date();
       const pad = (n) => String(n).padStart(2, "0");
-      const dateStr = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()}`;
+      const dateStr =
+        payload.requestDate?.trim() ||
+        `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()}`;
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
-        now.getDate()
+        now.getDate(),
       )} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
       const counterRef = doc(db, "counters", "wo_counter");
@@ -890,56 +922,19 @@ export default function App() {
       const ticketId = `${prefix}-${now.getFullYear()}-${nextNum}`;
 
       const newTicket = {
+        ...sharedFormFields,
         id: ticketId,
         createdAt: stamp,
         requestDate: dateStr,
         completedAt: "",
-        department: payload.department || "PRODUKSI",
-        requesterName: payload.requesterName.trim(),
-        requesterNip: (payload.requesterNip || "").trim(),
-        section: (payload.section || payload.lineLocation || "").trim(),
-        jobType: payload.jobType || "Repair",
-        reqSupervisor: (payload.reqSupervisor || "").trim(),
-        reqChief: (payload.reqChief || "").trim(),
-        reqManager: (payload.reqManager || "").trim(),
-        reqGm: (payload.reqGm || "").trim(),
         writtenFormNo: ticketId,
-        divisionHeadSignedBy:
-          (payload.reqGm || "").trim() ||
-          (payload.reqManager || "").trim() ||
-          (payload.reqChief || "").trim() ||
-          (payload.reqSupervisor || "").trim() ||
-          "TTD Manual Pada Form Cetak",
         handoverStatus: "Menunggu Berkas TTD Manual",
-        title: summaryTitle,
-        category: payload.category || "Mechanical",
-        lineLocation: (
-          payload.lineLocation ||
-          payload.section ||
-          "-"
-        ).trim(),
-        layoutNote: payload.layoutNote || "",
-        photoDataUrl: payload.photoDataUrl || "",
-        description: cleanDesc,
         priority: "P3",
         approvedByManagement: "",
         escalationReason: "",
         status: "Waiting List",
-        assignedPic: "",
+        assignedPic: sharedFormFields.receiverName || "",
         engineeringNotes: "",
-        engAdmin: "",
-        engSupervisor: "",
-        engChief: "",
-        engManagerHrd: "",
-        receivedDate: "",
-        receivedTime: "",
-        receiverName: "",
-        executorType: "Team Engineer",
-        manPowerLogs: [],
-        materialLogs: [],
-        vendorSectionHead: "",
-        vendorProjectHead: "",
-        vendorName: "",
       };
 
       await setDoc(doc(db, COLLECTION_NAME, ticketId), newTicket);
@@ -956,7 +951,7 @@ export default function App() {
     } catch (err) {
       console.error("Gagal menyimpan WO:", err);
       alert(
-        "Gagal menyimpan ke server Firebase. Periksa koneksi internet Anda lalu coba lagi."
+        "Gagal menyimpan ke server Firebase. Periksa koneksi internet Anda lalu coba lagi.",
       );
     } finally {
       setIsSubmitting(false);
@@ -1074,7 +1069,7 @@ export default function App() {
       !manageState.approvedByManagement.trim()
     ) {
       setManageError(
-        "SOP Management: Menaikkan prioritas ke P1 atau P2 WAJIB mengisi nama pihak Management yang menyetujui."
+        "SOP Management: Menaikkan prioritas ke P1 atau P2 WAJIB mengisi nama pihak Management yang menyetujui.",
       );
       return;
     }
@@ -1084,7 +1079,7 @@ export default function App() {
       const now = new Date();
       const pad = (n) => String(n).padStart(2, "0");
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
-        now.getDate()
+        now.getDate(),
       )} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
       const priorityChanged = manageState.priority !== manageTicket.priority;
@@ -1140,7 +1135,7 @@ export default function App() {
     } catch (err) {
       console.error("Gagal update WO:", err);
       setManageError(
-        "Gagal memperbarui tiket di server Firebase. Periksa koneksi internet Anda."
+        "Gagal memperbarui tiket di server Firebase. Periksa koneksi internet Anda.",
       );
     } finally {
       setIsSubmitting(false);
@@ -1179,7 +1174,7 @@ export default function App() {
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.json_to_sheet(tickets.map(formatRow)),
-      "Semua Data WO"
+      "Semua Data WO",
     );
     XLSX.utils.book_append_sheet(
       wb,
@@ -1187,14 +1182,14 @@ export default function App() {
         activeQueue.map((t, idx) => ({
           "Urutan Antrian": idx + 1,
           ...formatRow(t, idx),
-        }))
+        })),
       ),
-      "Waiting List Aktif"
+      "Waiting List Aktif",
     );
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.json_to_sheet(completedTickets.map(formatRow)),
-      "Riwayat Selesai"
+      "Riwayat Selesai",
     );
 
     const today = new Date().toISOString().slice(0, 10);
@@ -1205,7 +1200,7 @@ export default function App() {
     setIsSubmitting(true);
     try {
       await Promise.all(
-        tickets.map((t) => deleteDoc(doc(db, COLLECTION_NAME, t.id)))
+        tickets.map((t) => deleteDoc(doc(db, COLLECTION_NAME, t.id))),
       );
       await setDoc(doc(db, "counters", "wo_counter"), { count: 0 });
       setNotifBanner(null);
@@ -1284,9 +1279,7 @@ export default function App() {
                   <div key={item.q} className="py-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setOpenFaqIndex(isItemOpen ? -1 : idx)
-                      }
+                      onClick={() => setOpenFaqIndex(isItemOpen ? -1 : idx)}
                       className="w-full text-left flex items-center justify-between gap-2 font-semibold text-slate-100 hover:text-teal-200 cursor-pointer"
                     >
                       <span>{item.q}</span>
@@ -1314,152 +1307,187 @@ export default function App() {
   if (!session) {
     return (
       <div
-        className={`relative min-h-screen flex flex-col justify-between ${
+        className={`relative min-h-[155vh] flex flex-col justify-between ${
           settings.bgStyle === "solid"
             ? activeTheme.solidBg
             : activeTheme.gradientBg
         } overflow-x-hidden`}
       >
-        <FuturisticBackdrop activeTheme={activeTheme} settings={settings} />
+        <FuturisticBackdrop
+          activeTheme={activeTheme}
+          settings={settings}
+          photoOnlyMode={loginPhotoOnly}
+        />
 
-        <div className="relative z-10 flex-1 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg">
-            <CalmCard
-              motionMode={motionMode}
-              className="bg-white/94 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/70 ring-1 ring-teal-400/30"
-            >
-              <div
-                className={`${activeTheme.header} backdrop-blur-md text-white p-5 sm:p-6 border-b border-white/10`}
+        {/* Tombol cepat untuk melihat foto background saja */}
+        <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLoginPhotoOnly((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 text-white text-xs font-semibold border border-white/25 backdrop-blur-md shadow-lg cursor-pointer transition"
+          >
+            {loginPhotoOnly ? (
+              <>
+                <Eye className="w-3.5 h-3.5 text-teal-300" />
+                Tampilkan Form Login
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-3.5 h-3.5 text-teal-300" />
+                Lihat Foto Saja
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-between px-4 pt-[38vh] pb-16">
+          {!loginPhotoOnly ? (
+            <div className="w-full max-w-lg my-auto">
+              <CalmCard
+                motionMode={motionMode}
+                className="bg-white/94 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/70 ring-1 ring-teal-400/30"
               >
-                <div className="flex items-center gap-3.5">
-                  <div
-                    className={`w-12 h-12 ${
-                      isCustomLogoActive
-                        ? "bg-white p-0"
-                        : `${activeTheme.badgeBox} p-2`
-                    } rounded-xl shrink-0 shadow-md overflow-hidden flex items-center justify-center ring-2 ring-teal-300/35`}
-                  >
-                    <BrandMark
-                      settings={settings}
-                      iconSizeClass="w-7 h-7 text-white"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p
-                      className={`text-[11px] uppercase tracking-wider ${activeTheme.subText} font-semibold truncate`}
+                <div
+                  className={`${activeTheme.header} backdrop-blur-md text-white p-5 sm:p-6 border-b border-white/10`}
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`w-12 h-12 ${
+                        isCustomLogoActive
+                          ? "bg-white p-0"
+                          : `${activeTheme.badgeBox} p-2`
+                      } rounded-xl shrink-0 shadow-md overflow-hidden flex items-center justify-center ring-2 ring-teal-300/35`}
                     >
-                      {settings.companyName} · {settings.docNumber}
-                    </p>
-                    <h1 className="text-lg sm:text-xl font-bold leading-snug">
-                      {settings.appTitle}
-                    </h1>
-                  </div>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-300 mt-3 leading-relaxed">
-                  {settings.loginSubtitle || DEFAULT_SETTINGS.loginSubtitle}
-                </p>
-              </div>
-
-              <div className="p-5 sm:p-6">
-                <div className="grid grid-cols-2 gap-2 bg-teal-50/90 p-1 rounded-xl mb-5 border border-teal-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginRole("user");
-                      setLoginError("");
-                    }}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                      loginRole === "user"
-                        ? "bg-white text-teal-950 shadow-sm"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <UserCheck className="w-4 h-4 shrink-0" />
-                    User Departemen
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginRole("admin");
-                      setLoginError("");
-                    }}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                      loginRole === "admin"
-                        ? "bg-slate-900 text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    Admin Engineering
-                  </button>
-                </div>
-
-                <form onSubmit={handleLoginSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      Nama Lengkap
-                    </label>
-                    <input
-                      type="text"
-                      value={loginName}
-                      onChange={(e) => setLoginName(e.target.value)}
-                      placeholder={
-                        loginRole === "admin"
-                          ? "Nama Admin Engineering"
-                          : "Nama pemohon / perwakilan departemen"
-                      }
-                      className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                    />
-                  </div>
-
-                  {loginRole === "user" ? (
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Departemen ({settings.departments.length} Departemen)
-                      </label>
-                      <select
-                        value={loginDept}
-                        onChange={(e) => setLoginDept(e.target.value)}
-                        className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                      >
-                        {settings.departments.map((dept) => (
-                          <option key={dept} value={dept}>
-                            {dept}
-                          </option>
-                        ))}
-                      </select>
+                      <BrandMark
+                        settings={settings}
+                        iconSizeClass="w-7 h-7 text-white"
+                      />
                     </div>
-                  ) : (
+                    <div className="min-w-0">
+                      <p
+                        className={`text-[11px] uppercase tracking-wider ${activeTheme.subText} font-semibold truncate`}
+                      >
+                        {settings.companyName} · {settings.docNumber}
+                      </p>
+                      <h1 className="text-lg sm:text-xl font-bold leading-snug">
+                        {settings.appTitle}
+                      </h1>
+                    </div>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-300 mt-3 leading-relaxed">
+                    {settings.loginSubtitle || DEFAULT_SETTINGS.loginSubtitle}
+                  </p>
+                </div>
+
+                <div className="p-5 sm:p-6">
+                  <div className="grid grid-cols-2 gap-2 bg-teal-50/90 p-1 rounded-xl mb-5 border border-teal-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginRole("user");
+                        setLoginError("");
+                      }}
+                      className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                        loginRole === "user"
+                          ? "bg-white text-teal-950 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <UserCheck className="w-4 h-4 shrink-0" />
+                      User Departemen
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginRole("admin");
+                        setLoginError("");
+                      }}
+                      className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                        loginRole === "admin"
+                          ? "bg-slate-900 text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      Admin Engineering
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleLoginSubmit} className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Password / PIN Admin Engineering
+                        Nama Lengkap
                       </label>
                       <input
-                        type="password"
-                        value={loginPin}
-                        onChange={(e) => setLoginPin(e.target.value)}
-                        placeholder="Masukkan Password / PIN Admin"
+                        type="text"
+                        value={loginName}
+                        onChange={(e) => setLoginName(e.target.value)}
+                        placeholder={
+                          loginRole === "admin"
+                            ? "Nama Admin Engineering"
+                            : "Nama pemohon / perwakilan departemen"
+                        }
                         className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                       />
                     </div>
-                  )}
 
-                  {loginError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
-                      {loginError}
-                    </div>
-                  )}
+                    {loginRole === "user" ? (
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Departemen ({settings.departments.length} Departemen)
+                        </label>
+                        <select
+                          value={loginDept}
+                          onChange={(e) => setLoginDept(e.target.value)}
+                          className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          {settings.departments.map((dept) => (
+                            <option key={dept} value={dept}>
+                              {dept}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Password / PIN Admin Engineering
+                        </label>
+                        <input
+                          type="password"
+                          value={loginPin}
+                          onChange={(e) => setLoginPin(e.target.value)}
+                          placeholder="Masukkan Password / PIN Admin"
+                          className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+                    )}
 
-                  <button
-                    type="submit"
-                    className={`w-full py-2.5 px-4 ${activeTheme.accentBtn} text-white font-semibold rounded-xl text-sm transition cursor-pointer`}
-                  >
-                    Masuk ke Sistem Work Order
-                  </button>
-                </form>
-              </div>
-            </CalmCard>
-          </div>
+                    {loginError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                        {loginError}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className={`w-full py-2.5 px-4 ${activeTheme.accentBtn} text-white font-semibold rounded-xl text-sm transition cursor-pointer`}
+                    >
+                      Masuk ke Sistem Work Order
+                    </button>
+                  </form>
+                </div>
+              </CalmCard>
+            </div>
+          ) : (
+            <div className="my-auto px-4 py-2.5 rounded-2xl bg-slate-950/75 text-white text-xs font-medium backdrop-blur-md border border-white/20 shadow-lg">
+              Mode Lihat Foto Aktif · Klik &quot;Tampilkan Form Login&quot; di
+              pojok kanan atas untuk kembali
+            </div>
+          )}
+
+          {/* Ruang scroll bawah agar foto background bagian bawah juga terlihat */}
+          <div className="h-[24vh]" />
         </div>
 
         {renderFooter()}
@@ -1735,8 +1763,8 @@ export default function App() {
                       buildNotificationText(
                         notifBanner.ticket,
                         notifBanner.eventType,
-                        settings
-                      )
+                        settings,
+                      ),
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
@@ -1752,8 +1780,8 @@ export default function App() {
                       buildNotificationText(
                         notifBanner.ticket,
                         notifBanner.eventType,
-                        settings
-                      )
+                        settings,
+                      ),
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
@@ -1799,7 +1827,7 @@ export default function App() {
                 <p className="text-xl sm:text-2xl font-extrabold text-rose-600 mt-1">
                   {
                     activeQueue.filter(
-                      (t) => t.priority === "P1" || t.priority === "P2"
+                      (t) => t.priority === "P1" || t.priority === "P2",
                     ).length
                   }
                 </p>
@@ -2138,8 +2166,8 @@ export default function App() {
                                 buildNotificationText(
                                   ticket,
                                   "MANUAL_LOG",
-                                  settings
-                                )
+                                  settings,
+                                ),
                               )
                             }
                             className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
@@ -2156,8 +2184,8 @@ export default function App() {
                                 buildNotificationText(
                                   ticket,
                                   "MANUAL_LOG",
-                                  settings
-                                )
+                                  settings,
+                                ),
                               )
                             }
                             className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-semibold transition cursor-pointer"
@@ -2213,6 +2241,7 @@ export default function App() {
       {isCreateOpen && (
         <TicketFormModal
           initialTicket={editingTicket}
+          settings={settings}
           onSave={handleTicketFormSave}
           onClose={() => {
             setIsCreateOpen(false);
@@ -2781,7 +2810,7 @@ export default function App() {
                               updateMaterialRow(
                                 idx,
                                 "description",
-                                e.target.value
+                                e.target.value,
                               )
                             }
                             className="px-2 py-1 border border-slate-300 rounded-lg text-xs bg-white"
