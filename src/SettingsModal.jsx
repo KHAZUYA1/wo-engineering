@@ -109,6 +109,10 @@ export default function SettingsModal({
   const [tab, setTab] = useState("appearance");
   const [draft, setDraft] = useState({
     ...settings,
+    defaultEngSupervisor: settings.defaultEngSupervisor || "Erwin Setiawan",
+    defaultEngChief: settings.defaultEngChief || "Yuda Pamungkas",
+    defaultEngManagerHrd:
+      settings.defaultEngManagerHrd || "Widya Januar Kurniawan",
     confirmPin: settings.adminPin || "",
   });
   const [showPin, setShowPin] = useState(false);
@@ -159,6 +163,7 @@ export default function SettingsModal({
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, size, size);
         const scale = Math.max(size / img.width, size / img.height);
         const w = img.width * scale;
         const h = img.height * scale;
@@ -188,6 +193,7 @@ export default function SettingsModal({
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         setDraft((prev) => ({
           ...prev,
@@ -224,6 +230,13 @@ export default function SettingsModal({
         ...draft,
         adminPin: cleanPin,
         videoChannelUrl: (draft.videoChannelUrl || "").trim(),
+        defaultEngSupervisor: (
+          draft.defaultEngSupervisor || "Erwin Setiawan"
+        ).trim(),
+        defaultEngChief: (draft.defaultEngChief || "Yuda Pamungkas").trim(),
+        defaultEngManagerHrd: (
+          draft.defaultEngManagerHrd || "Widya Januar Kurniawan"
+        ).trim(),
       };
       delete payload.confirmPin;
       await onSave(payload);
@@ -246,7 +259,7 @@ export default function SettingsModal({
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-bold">
-                Pengaturan Sistem, Tampilan &amp; Master Data
+                Pengaturan Sistem, Tampilan & Master Data
               </h3>
               <p className="text-xs text-slate-400">
                 Tersimpan real-time ke Cloud Firestore dan langsung diterapkan ke seluruh menu.
@@ -296,7 +309,7 @@ export default function SettingsModal({
           {tab === "video" && (
             <div className="space-y-4">
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-xs text-amber-950">
-                Pengaturan ini <strong>hanya dapat diubah oleh Admin</strong>. Masukkan link video (YouTube, Shorts, atau link langsung <code>.mp4</code>) untuk ditampilkan pada bar <strong>INFO &amp; PENGUMUMAN TERBARU</strong> di bagian atas.
+                Pengaturan ini <strong>hanya dapat diubah oleh Admin</strong>. Masukkan link video (YouTube, Shorts, atau link langsung <code>.mp4</code>) untuk ditampilkan pada bar <strong>INFO & PENGUMUMAN TERBARU</strong> di bagian atas.
               </div>
 
               <div>
@@ -348,7 +361,7 @@ export default function SettingsModal({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Teks Bar INFO &amp; PENGUMUMAN TERBARU (1 Baris)
+                  Teks Bar INFO & PENGUMUMAN TERBARU (1 Baris)
                 </label>
                 <input
                   type="text"
@@ -365,11 +378,10 @@ export default function SettingsModal({
 
           {tab === "appearance" && (
             <div className="space-y-5">
-              {/* MODE EFEK 3D & ANIMASI */}
               <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-3 border border-cyan-400/25 shadow-md">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
                   <Box className="w-4 h-4" />
-                  Mode Kedalaman 3D &amp; Animasi Interaktif
+                  Mode Kedalaman 3D & Animasi Interaktif
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {MOTION_MODES.map((m) => (
@@ -395,7 +407,7 @@ export default function SettingsModal({
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  Identitas Perusahaan, Nama Sistem &amp; Simbol (Login, Dashboard &amp; Menu)
+                  Identitas Perusahaan, Nama Sistem & Simbol (Login, Dashboard & Menu)
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -513,7 +525,7 @@ export default function SettingsModal({
                       Foto Background Halaman (Bebas Upload Foto Apa Saja)
                     </h4>
                     <p className="text-[11px] text-slate-600">
-                      Bisa memakai foto pabrik, pemandangan, arsitektur, atau gambar apa saja untuk halaman Login &amp; Dashboard.
+                      Bisa memakai foto pabrik, pemandangan, arsitektur, atau gambar apa saja untuk halaman Login & Dashboard.
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer shadow-xs">
@@ -606,7 +618,7 @@ export default function SettingsModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Gaya Efek &amp; Animasi Halaman
+                    Gaya Efek & Animasi Halaman
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {BG_STYLES.map((bg) => (
@@ -774,7 +786,7 @@ export default function SettingsModal({
                     }
                     className="rounded border-slate-300"
                   />
-                  Tampilkan tombol &quot;Reset&quot; data di header Admin
+                  Tampilkan tombol "Reset" data di header Admin
                 </label>
               </div>
             </div>
@@ -850,99 +862,154 @@ export default function SettingsModal({
                     }
                     className="rounded border-slate-300"
                   />
-                  Tampilkan badge status sinkronisasi real-time (&quot;Live&quot;) di header
+                  Tampilkan badge status sinkronisasi real-time ("Live") di header
                 </label>
               </div>
             </div>
           )}
 
           {tab === "document" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nama Perusahaan di Kop Form
-                </label>
-                <input
-                  type="text"
-                  value={draft.companyName || ""}
-                  onChange={(e) =>
-                    setDraft({ ...draft, companyName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nama Perusahaan di Kop Form
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.companyName || ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, companyName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    No. Dokumen Standar IATF
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.docNumber || ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, docNumber: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Tanggal Terbit
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.docIssueDate || ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, docIssueDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    No. Revisi
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.docRevision || ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, docRevision: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Halaman
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.docPage || ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, docPage: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nama President Director
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.presidentDirectorName || ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        presidentDirectorName: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  No. Dokumen Standar IATF
-                </label>
-                <input
-                  type="text"
-                  value={draft.docNumber || ""}
-                  onChange={(e) =>
-                    setDraft({ ...draft, docNumber: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Tanggal Terbit
-                </label>
-                <input
-                  type="text"
-                  value={draft.docIssueDate || ""}
-                  onChange={(e) =>
-                    setDraft({ ...draft, docIssueDate: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  No. Revisi
-                </label>
-                <input
-                  type="text"
-                  value={draft.docRevision || ""}
-                  onChange={(e) =>
-                    setDraft({ ...draft, docRevision: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Halaman
-                </label>
-                <input
-                  type="text"
-                  value={draft.docPage || ""}
-                  onChange={(e) =>
-                    setDraft({ ...draft, docPage: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nama President Director
-                </label>
-                <input
-                  type="text"
-                  value={draft.presidentDirectorName || ""}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      presidentDirectorName: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
+                <div className="text-xs font-bold text-emerald-950">
+                  Default Nama Departement yang Mengerjakan (Auto-Fill & Editable)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Default Supervisor
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.defaultEngSupervisor || ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          defaultEngSupervisor: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Default Chief
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.defaultEngChief || ""}
+                      onChange={(e) =>
+                        setDraft({ ...draft, defaultEngChief: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Default Manager HRD
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.defaultEngManagerHrd || ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          defaultEngManagerHrd: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           )}
