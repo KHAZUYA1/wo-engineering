@@ -23,6 +23,17 @@ const DEFAULT_ENG_NAMES = {
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
 
+const MISSING_LABEL_MAP = {
+  "TTD Elektronik Request By (Peminta)": "Request By (Peminta)",
+  "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
+  "Nama SUPERVISOR Engineering": "Nama Supervisor (Engineering)",
+  "Nama CHIEF Engineering": "Nama Chief (Engineering)",
+  "Nama MANAGER HRD Engineering": "Nama Manager HRD (Engineering)",
+  "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
+  "TTD Elektronik CHIEF Engineering": "TTD Chief (Engineering)",
+  "TTD Elektronik MANAGER HRD Engineering": "TTD Manager HRD (Engineering)",
+};
+
 function getStorageKey(ticketId) {
   return `wo_preview_state_${String(ticketId || "default").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 }
@@ -155,7 +166,10 @@ function SignatureSlot({
   };
 
   return (
-    <div className={`relative w-full ${className} select-none`}>
+    <div
+      data-sig-key={slotKey}
+      className={`relative w-full ${className} select-none`}
+    >
       {esignEnabled ? (
         <>
           <canvas
@@ -248,32 +262,34 @@ export default function FormPreviewModal({
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
 
+  const defaultEngSpv =
+    settings?.defaultEngSupervisor || DEFAULT_ENG_NAMES.supervisor;
+  const defaultEngChief = settings?.defaultEngChief || DEFAULT_ENG_NAMES.chief;
+  const defaultEngHrd =
+    settings?.defaultEngManagerHrd || DEFAULT_ENG_NAMES.managerHrd;
   const defaultPresDir =
     settings?.presidentDirectorName || DEFAULT_ENG_NAMES.presidentDirector;
 
   useEffect(() => {
-    if (!ticket) return;
+    if (!ticket?.id) return;
     setPrintPreviewUrl("");
     setSaveStatus("");
 
     const saved = loadSavedPreviewState(ticket.id);
+    const mergedSignatures = {
+      ...(ticket?.signatures || {}),
+      ...(saved?.signatures || {}),
+    };
 
-    setSignatures(saved?.signatures || ticket?.signatures || {});
+    setSignatures(mergedSignatures);
 
     setEngNames({
       admin: saved?.engNames?.admin ?? ticket?.engAdmin ?? DEFAULT_ENG_NAMES.admin,
       supervisor:
-        saved?.engNames?.supervisor ??
-        ticket?.engSupervisor ??
-        DEFAULT_ENG_NAMES.supervisor,
-      chief:
-        saved?.engNames?.chief ??
-        ticket?.engChief ??
-        DEFAULT_ENG_NAMES.chief,
+        saved?.engNames?.supervisor ?? ticket?.engSupervisor ?? defaultEngSpv,
+      chief: saved?.engNames?.chief ?? ticket?.engChief ?? defaultEngChief,
       managerHrd:
-        saved?.engNames?.managerHrd ??
-        ticket?.engManagerHrd ??
-        DEFAULT_ENG_NAMES.managerHrd,
+        saved?.engNames?.managerHrd ?? ticket?.engManagerHrd ?? defaultEngHrd,
       presidentDirector:
         saved?.engNames?.presidentDirector ??
         ticket?.engPresidentDirector ??
@@ -289,7 +305,7 @@ export default function FormPreviewModal({
         ticket?.reqSupervisor ??
         "",
     );
-  }, [ticket, defaultPresDir]);
+  }, [ticket?.id, defaultEngSpv, defaultEngChief, defaultEngHrd, defaultPresDir]);
 
   useEffect(() => {
     return () => {
@@ -360,13 +376,11 @@ export default function FormPreviewModal({
     persistCurrentState({}, engNames, signedBy);
   };
 
-  // 1. Peminta wajib TTD elektronik s/d SUPERVISOR (Manager s/d GM boleh manual)
   const missingReqSignatures = [
     !signatures.req_by && "TTD Elektronik Request By (Peminta)",
     !signatures.req_spv && "TTD Elektronik SUPERVISOR Peminta",
   ].filter(Boolean);
 
-  // 2. Penerima / Engineering wajib nama & TTD elektronik minimal s/d MANAGER HRD
   const missingEngNames = [
     !engNames.supervisor?.trim() && "Nama SUPERVISOR Engineering",
     !engNames.chief?.trim() && "Nama CHIEF Engineering",
@@ -386,29 +400,18 @@ export default function FormPreviewModal({
   ];
   const canPrint = missingRequirements.length === 0;
 
-  const hasRequesterPartialOrDone = Boolean(
-    ticket.requesterName?.trim() ||
-      signatures.req_by ||
-      signatures.req_spv ||
-      missingReqSignatures.length === 0,
+  const formattedMissing = missingRequirements.map(
+    (item) => MISSING_LABEL_MAP[item] || item,
   );
 
-  const showApprovalBlockedAlert = (actionLabel = "print") => {
-    const reqNote =
-      missingReqSignatures.length > 0
-        ? "Peminta pekerjaan wajib TTD elektronik sampai SUPERVISOR (Manager s/d GM boleh manual)."
-        : "Blok peminta sudah memenuhi syarat TTD elektronik sampai SUPERVISOR.";
-
-    const engNote =
-      missingEngNames.length > 0 || missingEngSignatures.length > 0
-        ? "Penerima pekerjaan (Team Engineering) belum melengkapi data/TTD minimal sampai MANAGER HRD. Informasikan dulu ke Team Engineering sebelum print."
-        : "Blok penerima/Engineering sudah lengkap sampai MANAGER HRD.";
-
+  const showApprovalBlockedAlert = (actionLabel = "dicetak") => {
+    const bullets = formattedMissing.map((item) => `- ${item}`).join("\n");
     alert(
-      `Form BELUM bisa di-${actionLabel}!\n\n` +
-        `${reqNote}\n${engNote}\n\n` +
-        `Belum lengkap:\n- ${missingRequirements.join("\n- ")}\n\n` +
-        `Catatan: TTD President Director opsional dan boleh manual setelah dicetak.`,
+      `Dokumen Work Order belum dapat ${actionLabel} karena persetujuan belum lengkap.\n\n` +
+        `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
+        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Manager HRD.\n\n` +
+        `Belum lengkap:\n${bullets}\n\n` +
+        `Silakan informasikan Team Engineering terlebih dahulu. TTD President Director opsional dan dapat dilakukan secara manual.`,
     );
   };
 
@@ -445,8 +448,8 @@ export default function FormPreviewModal({
     );
   });
 
-  const renderSheetCanvas = async (sheetEl) => {
-    await new Promise((r) => setTimeout(r, 120));
+  const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
+    await new Promise((r) => setTimeout(r, 140));
 
     if (document.fonts && document.fonts.ready) {
       await document.fonts.ready;
@@ -470,7 +473,7 @@ export default function FormPreviewModal({
       });
     };
 
-    return html2canvas(sheetEl, {
+    const canvas = await html2canvas(sheetEl, {
       scale: 2,
       useCORS: true,
       allowTaint: true,
@@ -519,6 +522,22 @@ export default function FormPreviewModal({
               "style",
               replaceModernColors(rawStyle, "rgb(0, 0, 0)"),
             );
+          }
+        });
+
+        clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
+          const key = slotEl.getAttribute("data-sig-key");
+          const dataUrl = activeSignatures?.[key];
+          if (dataUrl && dataUrl.startsWith("data:image/")) {
+            slotEl.innerHTML = "";
+            const img = clonedDoc.createElement("img");
+            img.src = dataUrl;
+            img.alt = `TTD ${key}`;
+            img.style.width = "100%";
+            img.style.height = "100%";
+            img.style.objectFit = "contain";
+            img.style.display = "block";
+            slotEl.appendChild(img);
           }
         });
 
@@ -600,23 +619,12 @@ export default function FormPreviewModal({
             }
           });
         }
-
-        const origCanvases = sheetEl.querySelectorAll("canvas");
-        const cloneCanvases = clonedSheet?.querySelectorAll("canvas") || [];
-        origCanvases.forEach((orig, idx) => {
-          const target = cloneCanvases[idx];
-          if (target) {
-            const ctx = target.getContext("2d");
-            target.width = orig.width;
-            target.height = orig.height;
-            ctx?.drawImage(orig, 0, 0);
-          }
-        });
       },
     });
+
+    return canvas;
   };
 
-  // 1. DOWNLOAD EXCEL (.xlsx)
   const handleDownloadExcel = async () => {
     setIsExportingExcel(true);
     try {
@@ -1182,19 +1190,24 @@ export default function FormPreviewModal({
     }
   };
 
-  // 2. DOWNLOAD PDF (.pdf)
   const handleDownloadPdfDirect = async () => {
     if (!canPrint) {
-      showApprovalBlockedAlert("download PDF");
+      showApprovalBlockedAlert("diunduh sebagai PDF");
       return;
     }
 
     const sheetEl = printAreaRef.current;
     if (!sheetEl) return;
 
+    const latestSignatures = {
+      ...(loadSavedPreviewState(ticket.id)?.signatures || {}),
+      ...signatures,
+    };
+    persistCurrentState(latestSignatures, engNames, signedBy);
+
     setIsExportingPdf(true);
     try {
-      const canvas = await renderSheetCanvas(sheetEl);
+      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
       const imgData = canvas.toDataURL("image/png");
       const pdf = new jsPDF({
         orientation: "portrait",
@@ -1240,10 +1253,9 @@ export default function FormPreviewModal({
     }
   };
 
-  // 3. PRINT FORM
   const handlePrintDirect = async () => {
     if (!canPrint) {
-      showApprovalBlockedAlert("print");
+      showApprovalBlockedAlert("dicetak");
       return;
     }
 
@@ -1253,9 +1265,15 @@ export default function FormPreviewModal({
       return;
     }
 
+    const latestSignatures = {
+      ...(loadSavedPreviewState(ticket.id)?.signatures || {}),
+      ...signatures,
+    };
+    persistCurrentState(latestSignatures, engNames, signedBy);
+
     setIsPreparingPrint(true);
     try {
-      const canvas = await renderSheetCanvas(sheetEl);
+      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
       const imgUrl = canvas.toDataURL("image/png");
       setPrintPreviewUrl(imgUrl);
 
@@ -1273,7 +1291,7 @@ export default function FormPreviewModal({
       };
       window.addEventListener("afterprint", cleanup);
 
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 140));
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           window.print();
@@ -1440,7 +1458,7 @@ export default function FormPreviewModal({
               title={
                 canPrint
                   ? "Download PDF"
-                  : `Terkunci: ${missingRequirements.join(", ")}`
+                  : `Belum lengkap: ${formattedMissing.join(", ")}`
               }
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
                 canPrint
@@ -1459,7 +1477,7 @@ export default function FormPreviewModal({
               title={
                 canPrint
                   ? "Siap di-print"
-                  : `Terkunci: ${missingRequirements.join(", ")}`
+                  : `Belum lengkap: ${formattedMissing.join(", ")}`
               }
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
                 canPrint
@@ -1483,31 +1501,32 @@ export default function FormPreviewModal({
 
         {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
               {esignEnabled
                 ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik (otomatis tersimpan)."
                 : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk menggambar)."}
             </span>
             {!canPrint ? (
-              <span className="inline-flex items-start gap-1 text-amber-900 font-semibold">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="inline-flex items-start gap-1.5 text-amber-950 font-medium leading-snug">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
                 <span>
-                  {hasRequesterPartialOrDone
-                    ? "Print & PDF dikunci. "
-                    : "Print & PDF dikunci. "}
-                  Peminta wajib TTD elektronik s/d <strong>SUPERVISOR</strong>{" "}
-                  (Manager–GM boleh manual); lalu info ke{" "}
-                  <strong>Team Engineering</strong> agar melengkapi form & TTD
-                  s/d <strong>MANAGER HRD</strong>. Kurang:{" "}
-                  {missingRequirements.join(", ")}. Presdir boleh manual.
+                  <strong>Cetak & PDF dikunci.</strong> Lengkapi TTD
+                  elektronik Peminta (sampai <strong>Supervisor</strong>;
+                  Chief–GM boleh manual) dan informasikan{" "}
+                  <strong>Team Engineering</strong> agar melengkapi data &
+                  TTD sampai <strong>Manager HRD</strong>.{" "}
+                  <span className="font-semibold">
+                    Belum lengkap: {formattedMissing.join(", ")}.
+                  </span>{" "}
+                  <em>(President Director boleh manual.)</em>
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+              <span className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                Syarat Print terpenuhi (Peminta TTD elektronik s/d Supervisor &
-                Engineering lengkap s/d Manager HRD).
+                Persetujuan lengkap — dokumen siap dicetak atau diunduh sebagai
+                PDF.
               </span>
             )}
           </div>
@@ -1693,7 +1712,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3. TTD YANG MEMINTA (Wajib e-sign s/d SUPERVISOR; Manager-GM manual) */}
+            {/* 3. TTD YANG MEMINTA */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -1707,13 +1726,13 @@ export default function FormPreviewModal({
                     SUPERVISOR *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    CHIEF (Manual OK)
+                    CHIEF
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    MANAGER (Manual OK)
+                    MANAGER
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    GM (Manual OK)
+                    GM
                   </th>
                 </tr>
               </thead>
@@ -1757,7 +1776,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN (Auto-fill & Editable) */}
+            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
