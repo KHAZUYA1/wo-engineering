@@ -160,11 +160,21 @@ export default function TicketFormModal({
       ? settings.categories
       : DEFAULT_CATEGORIES;
 
+  const defaultEngSpv =
+    settings?.defaultEngSupervisor || "Erwin Setiawan";
+  const defaultEngChief =
+    settings?.defaultEngChief || "Yuda Pamungkas";
+  const defaultEngHrd =
+    settings?.defaultEngManagerHrd || "Widya Januar Kurniawan";
+
   const [formData, setFormData] = useState({
     ...emptyForm,
     department: departments[0] || "PRODUKSI",
     category: categories[0] || "Mechanical",
     requestDate: formatCurrentDateTime(),
+    engSupervisor: defaultEngSpv,
+    engChief: defaultEngChief,
+    engManagerHrd: defaultEngHrd,
   });
   const [isCompressing, setIsCompressing] = useState(false);
 
@@ -176,6 +186,9 @@ export default function TicketFormModal({
         department: initialTicket.department || departments[0] || "PRODUKSI",
         category: initialTicket.category || categories[0] || "Mechanical",
         requestDate: initialTicket.requestDate || formatCurrentDateTime(),
+        engSupervisor: initialTicket.engSupervisor || defaultEngSpv,
+        engChief: initialTicket.engChief || defaultEngChief,
+        engManagerHrd: initialTicket.engManagerHrd || defaultEngHrd,
         manPowerLogs: Array.isArray(initialTicket.manPowerLogs)
           ? initialTicket.manPowerLogs
           : [],
@@ -189,9 +202,12 @@ export default function TicketFormModal({
         department: departments[0] || "PRODUKSI",
         category: categories[0] || "Mechanical",
         requestDate: formatCurrentDateTime(),
+        engSupervisor: defaultEngSpv,
+        engChief: defaultEngChief,
+        engManagerHrd: defaultEngHrd,
       });
     }
-  }, [initialTicket]);
+  }, [initialTicket, defaultEngSpv, defaultEngChief, defaultEngHrd]);
 
   const handleFieldChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -226,7 +242,6 @@ export default function TicketFormModal({
     setFormData((prev) => ({ ...prev, photoDataUrl: "" }));
   };
 
-  // --- MAN POWER LOGS ---
   const addManPowerRow = () => {
     setFormData((prev) => ({
       ...prev,
@@ -260,7 +275,6 @@ export default function TicketFormModal({
     }));
   };
 
-  // --- MATERIAL LOGS ---
   const addMaterialRow = () => {
     setFormData((prev) => ({
       ...prev,
@@ -298,6 +312,7 @@ export default function TicketFormModal({
     if (isCompressing) return;
     onSave?.({
       ...formData,
+      signatures: initialTicket?.signatures,
       requestDate: formData.requestDate || formatCurrentDateTime(),
     });
   };
@@ -308,7 +323,6 @@ export default function TicketFormModal({
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs overflow-y-auto flex items-start justify-center p-2 sm:p-5">
       <div className="my-auto bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden">
-        {/* Header */}
         <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between border-b border-white/10">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
@@ -329,7 +343,6 @@ export default function TicketFormModal({
           </button>
         </div>
 
-        {/* Body Form */}
         <form
           onSubmit={handleSubmit}
           className="p-4 sm:p-5 space-y-4 text-xs max-h-[84vh] overflow-y-auto"
@@ -338,7 +351,7 @@ export default function TicketFormModal({
           <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
             <div className="font-bold text-slate-800 flex items-center gap-1.5 border-b border-slate-200 pb-2">
               <User className="w-4 h-4 text-teal-700" />
-              1. Identitas Pemohon &amp; Jenis Pekerjaan
+              1. Identitas Pemohon & Jenis Pekerjaan
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -468,7 +481,7 @@ export default function TicketFormModal({
                   <option value="Repair">Repair / 수리</option>
                   <option value="Service">Service / 서비스 / 점검</option>
                   <option value="Remove & Install">
-                    Remove &amp; Install / 제거 및 설치
+                    Remove & Install / 제거 및 설치
                   </option>
                   <option value="Trouble">Trouble / 장애 / 문제</option>
                 </select>
@@ -570,7 +583,7 @@ export default function TicketFormModal({
             <div className="flex flex-wrap items-center justify-between gap-1 border-b border-sky-200 pb-2">
               <div className="font-bold text-sky-950 flex items-center gap-1.5">
                 <Wrench className="w-4 h-4 text-sky-700" />
-                3. Departement yang mengerjakan / 작업 부서 &amp; Penerima
+                3. Departement yang mengerjakan / 작업 부서 & Penerima
               </div>
               <span className="text-[11px] text-sky-800">
                 President Director ({settings?.presidentDirectorName || "Mr. KANG BYOUNGHA"}) otomatis terisi
@@ -691,7 +704,7 @@ export default function TicketFormModal({
           <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
             <div className="font-bold text-slate-800 flex items-center gap-1.5 border-b border-slate-200 pb-2">
               <FileText className="w-4 h-4 text-teal-700" />
-              4. Uraian Pekerjaan &amp; Foto / Layout
+              4. Uraian Pekerjaan & Foto / Layout
             </div>
 
             <div>
@@ -718,7 +731,7 @@ export default function TicketFormModal({
                     Description / Photo / Layout (Auto-Compress)
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Otomatis diperkecil (maks. 1200px) &amp; dikompresi JPEG agar
+                    Otomatis diperkecil (maks. 1200px) & dikompresi JPEG agar
                     hemat kuota.
                   </p>
                 </div>
@@ -796,7 +809,7 @@ export default function TicketFormModal({
 
             {formData.manPowerLogs.length === 0 ? (
               <p className="text-[11px] text-slate-500">
-                Belum ada baris Man Power. Klik &quot;Tambah Personil&quot; jika ingin langsung mengisi.
+                Belum ada baris Man Power. Klik "Tambah Personil" jika ingin langsung mengisi.
               </p>
             ) : (
               <div className="space-y-2">
@@ -900,7 +913,7 @@ export default function TicketFormModal({
 
             {formData.materialLogs.length === 0 ? (
               <p className="text-[11px] text-slate-500">
-                Belum ada baris Material. Klik &quot;Tambah Material&quot; jika ada pemakaian sparepart/material.
+                Belum ada baris Material. Klik "Tambah Material" jika ada pemakaian sparepart/material.
               </p>
             ) : (
               <div className="space-y-2">
@@ -1031,7 +1044,6 @@ export default function TicketFormModal({
             </div>
           </div>
 
-          {/* Footer Tombol */}
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 sticky bottom-0 bg-white py-2">
             <button
               type="button"
