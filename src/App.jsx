@@ -467,21 +467,17 @@ export default function App() {
   const [dbError, setDbError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Mode lihat foto background saja di halaman login
   const [loginPhotoOnly, setLoginPhotoOnly] = useState(false);
 
-  // Pusat Bantuan FAQ di Footer
   const [faqOpen, setFaqOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState(0);
 
-  // Channel Video Info, Pengumuman, Tutorial & Iklan
   const [showVideoPanel, setShowVideoPanel] = useState(false);
   const [videoTitleDraft, setVideoTitleDraft] = useState("");
   const [videoDescDraft, setVideoDescDraft] = useState("");
   const [videoUrlDraft, setVideoUrlDraft] = useState("");
   const [videoUploadedUrl, setVideoUploadedUrl] = useState("");
 
-  // Sesi Login
   const [session, setSession] = useState(null);
   const [loginRole, setLoginRole] = useState("user");
   const [loginName, setLoginName] = useState("");
@@ -495,11 +491,9 @@ export default function App() {
   const [filterPriority, setFilterPriority] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
 
-  // Buat / Edit Form Request WO (terhubung ke TicketFormModal)
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState(null);
 
-  // Kelola WO Admin
   const [manageTicket, setManageTicket] = useState(null);
   const [manageTab, setManageTab] = useState("status");
   const [manageState, setManageState] = useState({
@@ -652,6 +646,34 @@ export default function App() {
       );
     } catch {
       // abaikan
+    }
+  };
+
+  const handleSavePreviewSignatures = async (ticketId, payload) => {
+    if (!ticketId || !payload) return;
+
+    const nextEngNames = payload.engNames || {};
+    const firestorePatch = {
+      signatures: payload.signatures || {},
+      engAdmin: (nextEngNames.admin || "").trim(),
+      engSupervisor: (nextEngNames.supervisor || "").trim(),
+      engChief: (nextEngNames.chief || "").trim(),
+      engManagerHrd: (nextEngNames.managerHrd || "").trim(),
+      engPresidentDirector: (nextEngNames.presidentDirector || "").trim(),
+      divisionHeadSignedBy:
+        payload.signedBy ||
+        previewTicket?.divisionHeadSignedBy ||
+        "TTD Elektronik Tersimpan",
+    };
+
+    setPreviewTicket((prev) =>
+      prev && prev.id === ticketId ? { ...prev, ...firestorePatch } : prev,
+    );
+
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, ticketId), firestorePatch);
+    } catch (err) {
+      console.error("Gagal menyinkronkan TTD ke Firestore:", err);
     }
   };
 
@@ -976,9 +998,9 @@ export default function App() {
       handoverStatus: ticket.handoverStatus || "Berkas TTD Diterima Engineering",
       engineeringNotes: ticket.engineeringNotes || "",
       engAdmin: ticket.engAdmin || session?.name || "",
-      engSupervisor: ticket.engSupervisor || "",
-      engChief: ticket.engChief || "",
-      engManagerHrd: ticket.engManagerHrd || "",
+      engSupervisor: ticket.engSupervisor || "Erwin Setiawan",
+      engChief: ticket.engChief || "Yuda Pamungkas",
+      engManagerHrd: ticket.engManagerHrd || "Widya Januar Kurniawan",
       receivedDate: ticket.receivedDate || todayStr,
       receivedTime: ticket.receivedTime || timeStr,
       receiverName: ticket.receiverName || session?.name || "",
@@ -1319,7 +1341,6 @@ export default function App() {
           photoOnlyMode={loginPhotoOnly}
         />
 
-        {/* Tombol cepat untuk melihat foto background saja */}
         <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
           <button
             type="button"
@@ -1486,7 +1507,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Ruang scroll bawah agar foto background bagian bawah juga terlihat */}
           <div className="h-[24vh]" />
         </div>
 
@@ -1610,7 +1630,6 @@ export default function App() {
         </header>
 
         <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
-          {/* PENCARIAN MUSIK & INFO & PENGUMUMAN TERBARU DI BAR ATAS */}
           <MediaAnnouncementHub
             db={db}
             appId="wo-engineering"
@@ -1622,7 +1641,6 @@ export default function App() {
             externalSubtitle={settings.videoChannelDesc || ""}
           />
 
-          {/* Channel Video Info, Pengumuman, Tutorial & Iklan */}
           {showVideoPanel && (
             <div className="bg-white/95 backdrop-blur-xl border border-sky-300 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
@@ -2870,6 +2888,7 @@ export default function App() {
         <FormPreviewModal
           ticket={previewTicket}
           settings={settings}
+          onSaveSignatures={handleSavePreviewSignatures}
           onClose={() => setPreviewTicket(null)}
         />
       )}
