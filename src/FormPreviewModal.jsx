@@ -56,6 +56,14 @@ function savePreviewState(ticketId, payload) {
   }
 }
 
+function computeSignaturesHash(sigs = {}) {
+  const keys = Object.keys(sigs || {}).sort();
+  return keys
+    .filter((k) => Boolean(sigs[k]))
+    .map((k) => `${k}:${(sigs[k] || "").length}`)
+    .join("|");
+}
+
 function TickBox({ checked }) {
   return (
     <span
@@ -253,6 +261,7 @@ export default function FormPreviewModal({
 }) {
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
+  const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -282,6 +291,9 @@ export default function FormPreviewModal({
     };
 
     setSignatures(mergedSignatures);
+    setSavedSigHash(
+      computeSignaturesHash(saved?.signatures || ticket?.signatures || {}),
+    );
 
     setEngNames({
       admin: saved?.engNames?.admin ?? ticket?.engAdmin ?? DEFAULT_ENG_NAMES.admin,
@@ -321,7 +333,7 @@ export default function FormPreviewModal({
   const revision = settings?.docRevision || "01";
   const pageLabel = settings?.docPage || "1 dari 1";
 
-  const persistCurrentState = (
+  const verifyAndPersist = (
     nextSignatures = signatures,
     nextEngNames = engNames,
     nextSignedBy = signedBy,
@@ -333,14 +345,22 @@ export default function FormPreviewModal({
       updatedAt: new Date().toISOString(),
     };
     const ok = savePreviewState(ticket.id, payload);
-    if (typeof onSaveSignatures === "function") {
-      onSaveSignatures(ticket.id, payload);
+    const reloaded = loadSavedPreviewState(ticket.id);
+    const nextHash = computeSignaturesHash(nextSignatures);
+    const reloadedHash = computeSignaturesHash(reloaded?.signatures || {});
+
+    if (ok && nextHash !== "" && reloadedHash === nextHash) {
+      setSavedSigHash(reloadedHash);
+      if (typeof onSaveSignatures === "function") {
+        onSaveSignatures(ticket.id, payload);
+      }
+      return true;
     }
-    return ok;
+    return false;
   };
 
   const handleSaveButtonClick = () => {
-    const ok = persistCurrentState(signatures, engNames, signedBy);
+    const ok = verifyAndPersist(signatures, engNames, signedBy);
     setSaveStatus(ok ? "saved" : "error");
     setTimeout(() => setSaveStatus(""), 2500);
   };
@@ -353,7 +373,24 @@ export default function FormPreviewModal({
       } else {
         delete next[slotKey];
       }
-      persistCurrentState(next, engNames, signedBy);
+      const nextHash = computeSignaturesHash(next);
+      const payload = {
+        signatures: next,
+        engNames,
+        signedBy,
+        updatedAt: new Date().toISOString(),
+      };
+      const ok = savePreviewState(ticket.id, payload);
+      const reloaded = loadSavedPreviewState(ticket.id);
+      const reloadedHash = computeSignaturesHash(reloaded?.signatures || {});
+      if (ok && nextHash !== "" && reloadedHash === nextHash) {
+        setSavedSigHash(reloadedHash);
+      } else {
+        setSavedSigHash("");
+      }
+      if (typeof onSaveSignatures === "function") {
+        onSaveSignatures(ticket.id, payload);
+      }
       return next;
     });
   };
@@ -361,19 +398,43 @@ export default function FormPreviewModal({
   const handleEngNameChange = (field, value) => {
     setEngNames((prev) => {
       const next = { ...prev, [field]: value };
-      persistCurrentState(signatures, next, signedBy);
+      savePreviewState(ticket.id, {
+        signatures,
+        engNames: next,
+        signedBy,
+        updatedAt: new Date().toISOString(),
+      });
       return next;
     });
   };
 
   const handleSignedByChange = (value) => {
     setSignedBy(value);
-    persistCurrentState(signatures, engNames, value);
+    savePreviewState(ticket.id, {
+      signatures,
+      engNames,
+      signedBy: value,
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   const clearAllSignatures = () => {
     setSignatures({});
-    persistCurrentState({}, engNames, signedBy);
+    setSavedSigHash("");
+    savePreviewState(ticket.id, {
+      signatures: {},
+      engNames,
+      signedBy,
+      updatedAt: new Date().toISOString(),
+    });
+    if (typeof onSaveSignatures === "function") {
+      onSaveSignatures(ticket.id, {
+        signatures: {},
+        engNames,
+        signedBy,
+        updatedAt: new Date().toISOString(),
+      });
+    }
   };
 
   const missingReqSignatures = [
@@ -398,20 +459,34 @@ export default function FormPreviewModal({
     ...missingEngNames,
     ...missingEngSignatures,
   ];
-  const canPrint = missingRequirements.length === 0;
+
+  const currentSigHash = computeSignaturesHash(signatures);
+  const isSignaturesSaved =
+    currentSigHash !== "" && savedSigHash !== "" && savedSigHash === currentSigHash;
+
+  const canPrint = missingRequirements.length === 0 && isSignaturesSaved;
 
   const formattedMissing = missingRequirements.map(
     (item) => MISSING_LABEL_MAP[item] || item,
   );
 
   const showApprovalBlockedAlert = (actionLabel = "dicetak") => {
-    const bullets = formattedMissing.map((item) => `- ${item}`).join("\n");
+    const lines = [];
+    if (!isSignaturesSaved) {
+      lines.push(
+        "- TTD elektronik belum tersimpan (klik 'Simpan TTD' dan pastikan status Tersimpan).",
+      );
+    }
+    if (formattedMissing.length > 0) {
+      lines.push(`- Belum lengkap: ${formattedMissing.join(", ")}`);
+    }
+
     alert(
-      `Dokumen Work Order belum dapat ${actionLabel} karena persetujuan belum lengkap.\n\n` +
+      `Dokumen Work Order belum dapat ${actionLabel}.\n\n` +
+        `${lines.join("\n")}\n\n` +
         `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
-        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Manager HRD.\n\n` +
-        `Belum lengkap:\n${bullets}\n\n` +
-        `Silakan informasikan Team Engineering terlebih dahulu. TTD President Director opsional dan dapat dilakukan secara manual.`,
+        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Manager HRD.\n` +
+        `TTD President Director opsional dan boleh manual.`,
     );
   };
 
@@ -1191,7 +1266,15 @@ export default function FormPreviewModal({
   };
 
   const handleDownloadPdfDirect = async () => {
-    if (!canPrint) {
+    const saved = loadSavedPreviewState(ticket.id);
+    const persistedHash = computeSignaturesHash(saved?.signatures || {});
+    const isActuallySaved =
+      currentSigHash !== "" &&
+      savedSigHash !== "" &&
+      savedSigHash === currentSigHash &&
+      persistedHash === currentSigHash;
+
+    if (missingRequirements.length > 0 || !isActuallySaved) {
       showApprovalBlockedAlert("diunduh sebagai PDF");
       return;
     }
@@ -1200,10 +1283,9 @@ export default function FormPreviewModal({
     if (!sheetEl) return;
 
     const latestSignatures = {
-      ...(loadSavedPreviewState(ticket.id)?.signatures || {}),
+      ...(saved?.signatures || {}),
       ...signatures,
     };
-    persistCurrentState(latestSignatures, engNames, signedBy);
 
     setIsExportingPdf(true);
     try {
@@ -1254,7 +1336,15 @@ export default function FormPreviewModal({
   };
 
   const handlePrintDirect = async () => {
-    if (!canPrint) {
+    const saved = loadSavedPreviewState(ticket.id);
+    const persistedHash = computeSignaturesHash(saved?.signatures || {});
+    const isActuallySaved =
+      currentSigHash !== "" &&
+      savedSigHash !== "" &&
+      savedSigHash === currentSigHash &&
+      persistedHash === currentSigHash;
+
+    if (missingRequirements.length > 0 || !isActuallySaved) {
       showApprovalBlockedAlert("dicetak");
       return;
     }
@@ -1266,10 +1356,9 @@ export default function FormPreviewModal({
     }
 
     const latestSignatures = {
-      ...(loadSavedPreviewState(ticket.id)?.signatures || {}),
+      ...(saved?.signatures || {}),
       ...signatures,
     };
-    persistCurrentState(latestSignatures, engNames, signedBy);
 
     setIsPreparingPrint(true);
     try {
@@ -1458,7 +1547,9 @@ export default function FormPreviewModal({
               title={
                 canPrint
                   ? "Download PDF"
-                  : `Belum lengkap: ${formattedMissing.join(", ")}`
+                  : !isSignaturesSaved
+                    ? "Simpan TTD elektronik terlebih dahulu"
+                    : `Belum lengkap: ${formattedMissing.join(", ")}`
               }
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
                 canPrint
@@ -1477,7 +1568,9 @@ export default function FormPreviewModal({
               title={
                 canPrint
                   ? "Siap di-print"
-                  : `Belum lengkap: ${formattedMissing.join(", ")}`
+                  : !isSignaturesSaved
+                    ? "Simpan TTD elektronik terlebih dahulu"
+                    : `Belum lengkap: ${formattedMissing.join(", ")}`
               }
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
                 canPrint
@@ -1504,29 +1597,39 @@ export default function FormPreviewModal({
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
               {esignEnabled
-                ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik (otomatis tersimpan)."
+                ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik, lalu pastikan klik Simpan TTD."
                 : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk menggambar)."}
             </span>
             {!canPrint ? (
               <span className="inline-flex items-start gap-1.5 text-amber-950 font-medium leading-snug">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
                 <span>
-                  <strong>Cetak & PDF dikunci.</strong> Lengkapi TTD
-                  elektronik Peminta (sampai <strong>Supervisor</strong>;
-                  Chief–GM boleh manual) dan informasikan{" "}
-                  <strong>Team Engineering</strong> agar melengkapi data &
-                  TTD sampai <strong>Manager HRD</strong>.{" "}
-                  <span className="font-semibold">
-                    Belum lengkap: {formattedMissing.join(", ")}.
-                  </span>{" "}
+                  <strong>Cetak & PDF dikunci.</strong>{" "}
+                  {!isSignaturesSaved ? (
+                    <>
+                      Simpan TTD elektronik terlebih dahulu (klik{" "}
+                      <strong>Simpan TTD</strong>).{" "}
+                    </>
+                  ) : null}
+                  {formattedMissing.length > 0 ? (
+                    <>
+                      Lengkapi TTD elektronik Peminta (s/d{" "}
+                      <strong>Supervisor</strong>; Chief–GM boleh manual) dan
+                      informasikan <strong>Team Engineering</strong> agar
+                      melengkapi data & TTD s/d <strong>Manager HRD</strong>.{" "}
+                      <span className="font-semibold">
+                        Belum lengkap: {formattedMissing.join(", ")}.
+                      </span>{" "}
+                    </>
+                  ) : null}
                   <em>(President Director boleh manual.)</em>
                 </span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                Persetujuan lengkap — dokumen siap dicetak atau diunduh sebagai
-                PDF.
+                TTD tersimpan & persetujuan lengkap — dokumen siap dicetak
+                atau diunduh sebagai PDF.
               </span>
             )}
           </div>
