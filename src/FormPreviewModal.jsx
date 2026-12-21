@@ -7,10 +7,43 @@ import {
   PenTool,
   Eraser,
   FileSpreadsheet,
+  Save,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import ExcelJS from "exceljs";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
+
+const DEFAULT_ENG_NAMES = {
+  admin: "",
+  supervisor: "Erwin Setiawan",
+  chief: "Yuda Pamungkas",
+  managerHrd: "Widya Januar Kurniawan",
+  presidentDirector: "Mr. KANG BYOUNGHA",
+};
+
+function getStorageKey(ticketId) {
+  return `wo_preview_state_${String(ticketId || "default").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+function loadSavedPreviewState(ticketId) {
+  try {
+    const raw = localStorage.getItem(getStorageKey(ticketId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePreviewState(ticketId, payload) {
+  try {
+    localStorage.setItem(getStorageKey(ticketId), JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function TickBox({ checked }) {
   return (
@@ -198,9 +231,16 @@ function addBase64ImageToExcel(
   });
 }
 
-export default function FormPreviewModal({ ticket, settings, onClose }) {
+export default function FormPreviewModal({
+  ticket,
+  settings,
+  onClose,
+  onSaveSignatures,
+}) {
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
+  const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
+  const [saveStatus, setSaveStatus] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
@@ -208,18 +248,48 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
 
+  const defaultPresDir =
+    settings?.presidentDirectorName || DEFAULT_ENG_NAMES.presidentDirector;
+
   useEffect(() => {
+    if (!ticket) return;
     setPrintPreviewUrl("");
-    setSignatures({});
+    setSaveStatus("");
+
+    const saved = loadSavedPreviewState(ticket.id);
+
+    setSignatures(saved?.signatures || ticket?.signatures || {});
+
+    setEngNames({
+      admin: saved?.engNames?.admin ?? ticket?.engAdmin ?? DEFAULT_ENG_NAMES.admin,
+      supervisor:
+        saved?.engNames?.supervisor ??
+        ticket?.engSupervisor ??
+        DEFAULT_ENG_NAMES.supervisor,
+      chief:
+        saved?.engNames?.chief ??
+        ticket?.engChief ??
+        DEFAULT_ENG_NAMES.chief,
+      managerHrd:
+        saved?.engNames?.managerHrd ??
+        ticket?.engManagerHrd ??
+        DEFAULT_ENG_NAMES.managerHrd,
+      presidentDirector:
+        saved?.engNames?.presidentDirector ??
+        ticket?.engPresidentDirector ??
+        defaultPresDir,
+    });
+
     setSignedBy(
-      ticket?.divisionHeadSignedBy ||
-        ticket?.reqGm ||
-        ticket?.reqManager ||
-        ticket?.reqChief ||
-        ticket?.reqSupervisor ||
+      saved?.signedBy ??
+        ticket?.divisionHeadSignedBy ??
+        ticket?.reqGm ??
+        ticket?.reqManager ??
+        ticket?.reqChief ??
+        ticket?.reqSupervisor ??
         "",
     );
-  }, [ticket]);
+  }, [ticket, defaultPresDir]);
 
   useEffect(() => {
     return () => {
@@ -234,8 +304,30 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
   const issueDate = settings?.docIssueDate || "01 Desember 2025";
   const revision = settings?.docRevision || "01";
   const pageLabel = settings?.docPage || "1 dari 1";
-  const presidentDirector =
-    settings?.presidentDirectorName || "Mr. KANG BYOUNGHA";
+
+  const persistCurrentState = (
+    nextSignatures = signatures,
+    nextEngNames = engNames,
+    nextSignedBy = signedBy,
+  ) => {
+    const payload = {
+      signatures: nextSignatures,
+      engNames: nextEngNames,
+      signedBy: nextSignedBy,
+      updatedAt: new Date().toISOString(),
+    };
+    const ok = savePreviewState(ticket.id, payload);
+    if (typeof onSaveSignatures === "function") {
+      onSaveSignatures(ticket.id, payload);
+    }
+    return ok;
+  };
+
+  const handleSaveButtonClick = () => {
+    const ok = persistCurrentState(signatures, engNames, signedBy);
+    setSaveStatus(ok ? "saved" : "error");
+    setTimeout(() => setSaveStatus(""), 2500);
+  };
 
   const handleSignatureChange = (slotKey, dataUrl) => {
     setSignatures((prev) => {
@@ -245,12 +337,79 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       } else {
         delete next[slotKey];
       }
+      persistCurrentState(next, engNames, signedBy);
       return next;
     });
   };
 
+  const handleEngNameChange = (field, value) => {
+    setEngNames((prev) => {
+      const next = { ...prev, [field]: value };
+      persistCurrentState(signatures, next, signedBy);
+      return next;
+    });
+  };
+
+  const handleSignedByChange = (value) => {
+    setSignedBy(value);
+    persistCurrentState(signatures, engNames, value);
+  };
+
   const clearAllSignatures = () => {
     setSignatures({});
+    persistCurrentState({}, engNames, signedBy);
+  };
+
+  // 1. Peminta wajib TTD elektronik s/d SUPERVISOR (Manager s/d GM boleh manual)
+  const missingReqSignatures = [
+    !signatures.req_by && "TTD Elektronik Request By (Peminta)",
+    !signatures.req_spv && "TTD Elektronik SUPERVISOR Peminta",
+  ].filter(Boolean);
+
+  // 2. Penerima / Engineering wajib nama & TTD elektronik minimal s/d MANAGER HRD
+  const missingEngNames = [
+    !engNames.supervisor?.trim() && "Nama SUPERVISOR Engineering",
+    !engNames.chief?.trim() && "Nama CHIEF Engineering",
+    !engNames.managerHrd?.trim() && "Nama MANAGER HRD Engineering",
+  ].filter(Boolean);
+
+  const missingEngSignatures = [
+    !signatures.eng_spv && "TTD Elektronik SUPERVISOR Engineering",
+    !signatures.eng_chief && "TTD Elektronik CHIEF Engineering",
+    !signatures.eng_hrd && "TTD Elektronik MANAGER HRD Engineering",
+  ].filter(Boolean);
+
+  const missingRequirements = [
+    ...missingReqSignatures,
+    ...missingEngNames,
+    ...missingEngSignatures,
+  ];
+  const canPrint = missingRequirements.length === 0;
+
+  const hasRequesterPartialOrDone = Boolean(
+    ticket.requesterName?.trim() ||
+      signatures.req_by ||
+      signatures.req_spv ||
+      missingReqSignatures.length === 0,
+  );
+
+  const showApprovalBlockedAlert = (actionLabel = "print") => {
+    const reqNote =
+      missingReqSignatures.length > 0
+        ? "Peminta pekerjaan wajib TTD elektronik sampai SUPERVISOR (Manager s/d GM boleh manual)."
+        : "Blok peminta sudah memenuhi syarat TTD elektronik sampai SUPERVISOR.";
+
+    const engNote =
+      missingEngNames.length > 0 || missingEngSignatures.length > 0
+        ? "Penerima pekerjaan (Team Engineering) belum melengkapi data/TTD minimal sampai MANAGER HRD. Informasikan dulu ke Team Engineering sebelum print."
+        : "Blok penerima/Engineering sudah lengkap sampai MANAGER HRD.";
+
+    alert(
+      `Form BELUM bisa di-${actionLabel}!\n\n` +
+        `${reqNote}\n${engNote}\n\n` +
+        `Belum lengkap:\n- ${missingRequirements.join("\n- ")}\n\n` +
+        `Catatan: TTD President Director opsional dan boleh manual setelah dicetak.`,
+    );
   };
 
   const manPowerRows = Array.from({ length: 5 }, (_, idx) => {
@@ -363,6 +522,17 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
           }
         });
 
+        clonedDoc.querySelectorAll(".wo-name-input").forEach((inputEl) => {
+          const span = clonedDoc.createElement("span");
+          span.textContent = inputEl.value || "";
+          span.style.display = "block";
+          span.style.textAlign = "center";
+          span.style.fontSize = "9px";
+          span.style.fontWeight =
+            inputEl.dataset.bold === "true" ? "600" : "500";
+          inputEl.replaceWith(span);
+        });
+
         const clonedSheet = clonedDoc.querySelector(".wo-sheet");
         if (clonedSheet) {
           clonedSheet.classList.remove("leading-tight");
@@ -446,7 +616,7 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
     });
   };
 
-  // 1. DOWNLOAD EXCEL (.xlsx) SIMPLE, RAPI & MEMPERTAHANKAN ATURAN TTD
+  // 1. DOWNLOAD EXCEL (.xlsx)
   const handleDownloadExcel = async () => {
     setIsExportingExcel(true);
     try {
@@ -523,7 +693,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
         }
       };
 
-      // --- 1. KOP STANDAR IATF ---
       const hasCustomLogo =
         settings?.brandSymbol === "custom" && settings?.customLogoDataUrl;
 
@@ -592,7 +761,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       ws.getRow(3).height = 19;
       ws.getRow(4).height = 20;
 
-      // --- 2. IDENTITAS PEMOHON & JENIS PEKERJAAN ---
       let r = 5;
       const identities = [
         ["Name/성명", ticket.requesterName || ""],
@@ -646,7 +814,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       }
       ws.getRow(r + identities.length).height = 18;
 
-      // --- 3. TTD YANG MEMINTA & YANG DIMINTA/MENGERJAKAN ---
       r = r + identities.length + 1;
       ws.mergeCells(r, 1, r, 8);
       ws.getCell(r, 1).value = "Departement yang meminta :/요청 부서 :";
@@ -730,12 +897,12 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
         "MANAGER HRD",
         "PRESIDENT DIRECTOR",
       ];
-      const engNames = [
-        ticket.engAdmin || "",
-        ticket.engSupervisor || "",
-        ticket.engChief || "",
-        ticket.engManagerHrd || "",
-        presidentDirector,
+      const engNameValues = [
+        engNames.admin,
+        engNames.supervisor,
+        engNames.chief,
+        engNames.managerHrd,
+        engNames.presidentDirector,
       ];
       const engSigKeys = [
         "eng_admin",
@@ -779,7 +946,7 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       r += 1;
       spans8.forEach(([s, e], idx) => {
         if (s !== e) ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = engNames[idx];
+        ws.getCell(r, s).value = engNameValues[idx];
         styleRange(r, s, r, e, {
           horizontal: "center",
           fontSize: 9,
@@ -788,7 +955,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       });
       ws.getRow(r).height = 17;
 
-      // --- 4. URAIAN PEKERJAAN, FOTO/LAYOUT & PENERIMA ---
       r += 1;
       ws.mergeCells(r, 1, r, 4);
       ws.getCell(r, 1).value = "Description/Photo/Layout/설명 / 사진 / 배치도";
@@ -848,7 +1014,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
       styleRange(detailRow, 5, detailRow, 8, { fontSize: 9, vertical: "top" });
       ws.getRow(detailRow).height = 60;
 
-      // --- 5A. MAN POWER ---
       r += 1;
       ws.mergeCells(r, 1, r, 8);
       ws.getCell(r, 1).value = "Man Power Team Engineer / 엔지니어 투입 인원";
@@ -902,7 +1067,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
         ws.getRow(r).height = 16;
       });
 
-      // --- 5B. MATERIAL TERPAKAI ---
       r += 1;
       ws.mergeCells(r, 1, r, 8);
       ws.getCell(r, 1).value = "Material yang terpakai/사용 자재 / 소모품";
@@ -951,7 +1115,6 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
         ws.getRow(r).height = 16;
       });
 
-      // --- 6. BLOK APABILA DIKERJAKAN OLEH VENDOR ---
       r += 1;
       ws.mergeCells(r, 1, r, 8);
       ws.getCell(r, 1).value =
@@ -1019,8 +1182,13 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
     }
   };
 
-  // 2. DOWNLOAD PDF (.pdf) RAPI, PROPORSIONAL & CENTER ATAS-BAWAH KIRI-KANAN
+  // 2. DOWNLOAD PDF (.pdf)
   const handleDownloadPdfDirect = async () => {
+    if (!canPrint) {
+      showApprovalBlockedAlert("download PDF");
+      return;
+    }
+
     const sheetEl = printAreaRef.current;
     if (!sheetEl) return;
 
@@ -1072,8 +1240,13 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
     }
   };
 
-  // 3. PRINT FORM SAMA PERSIS DENGAN HASIL PDF
+  // 3. PRINT FORM
   const handlePrintDirect = async () => {
+    if (!canPrint) {
+      showApprovalBlockedAlert("print");
+      return;
+    }
+
     const sheetEl = printAreaRef.current;
     if (!sheetEl) {
       window.print();
@@ -1198,11 +1371,11 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
                 {docNumber}
               </span>
               <h3 className="text-sm sm:text-base font-bold">
-                Preview &amp; Cetak Work Order — {ticket.id}
+                Preview & Cetak Work Order — {ticket.id}
               </h3>
             </div>
             <p className="text-xs text-slate-300 mt-0.5">
-              Kop standar IATF dengan format Work Order simpel, TTD peminta &amp;
+              Kop standar IATF dengan format Work Order simpel, TTD peminta &
               pengerja, serta blok Vendor.
             </p>
           </div>
@@ -1219,6 +1392,24 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
             >
               <PenTool className="w-3.5 h-3.5" />
               {esignEnabled ? "Mode TTD Elektronik: Aktif" : "TTD Elektronik"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveButtonClick}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer shadow-sm"
+            >
+              {saveStatus === "saved" ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Tersimpan
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  Simpan TTD
+                </>
+              )}
             </button>
 
             {hasAnySignature && (
@@ -1246,7 +1437,16 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
               type="button"
               onClick={handleDownloadPdfDirect}
               disabled={isExportingPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
+              title={
+                canPrint
+                  ? "Download PDF"
+                  : `Terkunci: ${missingRequirements.join(", ")}`
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
+                canPrint
+                  ? "bg-teal-600 hover:bg-teal-500"
+                  : "bg-slate-600 hover:bg-slate-500"
+              }`}
             >
               <Download className="w-4 h-4" />
               {isExportingPdf ? "Membuat PDF..." : "Download PDF"}
@@ -1256,7 +1456,16 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
               type="button"
               onClick={handlePrintDirect}
               disabled={isPreparingPrint || isExportingPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
+              title={
+                canPrint
+                  ? "Siap di-print"
+                  : `Terkunci: ${missingRequirements.join(", ")}`
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
+                canPrint
+                  ? "bg-sky-600 hover:bg-sky-500"
+                  : "bg-slate-600 hover:bg-slate-500"
+              }`}
             >
               <Printer className="w-4 h-4" />
               {isPreparingPrint ? "Menyiapkan Print..." : "Print Form"}
@@ -1272,17 +1481,40 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
           </div>
         </div>
 
-        {/* Catatan tambahan */}
+        {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <span className="text-teal-950 font-medium">
-            {esignEnabled
-              ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik."
-              : "Mode TTD Manual aktif: kotak TTD kosong siap ditandatangani (atau aktifkan TTD Elektronik)."}
-          </span>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-teal-950 font-medium">
+              {esignEnabled
+                ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik (otomatis tersimpan)."
+                : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk menggambar)."}
+            </span>
+            {!canPrint ? (
+              <span className="inline-flex items-start gap-1 text-amber-900 font-semibold">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  {hasRequesterPartialOrDone
+                    ? "Print & PDF dikunci. "
+                    : "Print & PDF dikunci. "}
+                  Peminta wajib TTD elektronik s/d <strong>SUPERVISOR</strong>{" "}
+                  (Manager–GM boleh manual); lalu info ke{" "}
+                  <strong>Team Engineering</strong> agar melengkapi form & TTD
+                  s/d <strong>MANAGER HRD</strong>. Kurang:{" "}
+                  {missingRequirements.join(", ")}. Presdir boleh manual.
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                Syarat Print terpenuhi (Peminta TTD elektronik s/d Supervisor &
+                Engineering lengkap s/d Manager HRD).
+              </span>
+            )}
+          </div>
           <input
             type="text"
             value={signedBy}
-            onChange={(e) => setSignedBy(e.target.value)}
+            onChange={(e) => handleSignedByChange(e.target.value)}
             className="px-3 py-1 rounded-lg border border-teal-300 bg-white text-slate-800 text-xs w-full sm:w-72"
             placeholder="Catatan tambahan (opsional)"
           />
@@ -1410,7 +1642,7 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
                     <span className="inline-flex items-center align-middle">
                       <TickBox checked={ticket.jobType === "Remove & Install"} />
                       <span className="ml-1.5">
-                        Remove &amp; Install/제거 및 설치
+                        Remove & Install/제거 및 설치
                       </span>
                     </span>
                   </td>
@@ -1461,7 +1693,7 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
               </tbody>
             </table>
 
-            {/* 3. TTD YANG MEMINTA */}
+            {/* 3. TTD YANG MEMINTA (Wajib e-sign s/d SUPERVISOR; Manager-GM manual) */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -1469,19 +1701,19 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
               <thead>
                 <tr className="bg-emerald-100/80">
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    Request By/요청자
+                    Request By/요청자 *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    SUPERVISOR
+                    SUPERVISOR *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    CHIEF
+                    CHIEF (Manual OK)
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    MANAGER
+                    MANAGER (Manual OK)
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    GM
+                    GM (Manual OK)
                   </th>
                 </tr>
               </thead>
@@ -1525,7 +1757,7 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
               </tbody>
             </table>
 
-            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
+            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN (Auto-fill & Editable) */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
@@ -1536,13 +1768,13 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
                     Admin
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    SUPERVISOR
+                    SUPERVISOR *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    CHIEF
+                    CHIEF *
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
-                    MANAGER HRD
+                    MANAGER HRD *
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
                     PRESIDENT DIRECTOR
@@ -1569,21 +1801,58 @@ export default function FormPreviewModal({ ticket, settings, onClose }) {
                     </td>
                   ))}
                 </tr>
-                <tr className="h-5 text-[9px] font-medium text-center">
-                  <td className="border border-black px-1 py-0.5">
-                    {ticket.engAdmin || ""}
+                <tr className="h-6 text-[9px] font-medium text-center">
+                  <td className="border border-black p-0.5">
+                    <input
+                      type="text"
+                      value={engNames.admin}
+                      onChange={(e) =>
+                        handleEngNameChange("admin", e.target.value)
+                      }
+                      placeholder="Nama Admin"
+                      className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
+                    />
                   </td>
-                  <td className="border border-black px-1 py-0.5">
-                    {ticket.engSupervisor || ""}
+                  <td className="border border-black p-0.5">
+                    <input
+                      type="text"
+                      value={engNames.supervisor}
+                      onChange={(e) =>
+                        handleEngNameChange("supervisor", e.target.value)
+                      }
+                      className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
+                    />
                   </td>
-                  <td className="border border-black px-1 py-0.5">
-                    {ticket.engChief || ""}
+                  <td className="border border-black p-0.5">
+                    <input
+                      type="text"
+                      value={engNames.chief}
+                      onChange={(e) =>
+                        handleEngNameChange("chief", e.target.value)
+                      }
+                      className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
+                    />
                   </td>
-                  <td className="border border-black px-1 py-0.5">
-                    {ticket.engManagerHrd || ""}
+                  <td className="border border-black p-0.5">
+                    <input
+                      type="text"
+                      value={engNames.managerHrd}
+                      onChange={(e) =>
+                        handleEngNameChange("managerHrd", e.target.value)
+                      }
+                      className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
+                    />
                   </td>
-                  <td className="border border-black px-1 py-0.5 font-semibold">
-                    {presidentDirector}
+                  <td className="border border-black p-0.5">
+                    <input
+                      type="text"
+                      data-bold="true"
+                      value={engNames.presidentDirector}
+                      onChange={(e) =>
+                        handleEngNameChange("presidentDirector", e.target.value)
+                      }
+                      className="wo-name-input w-full text-center text-[9px] font-semibold bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
+                    />
                   </td>
                 </tr>
               </tbody>
