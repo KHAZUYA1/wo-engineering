@@ -21,6 +21,54 @@ import {
   Video,
 } from "lucide-react";
 
+const ALLOWED_DEPARTMENTS = [
+  "Engineering",
+  "HRDGA",
+  "QA",
+  "QC",
+  "PPIC",
+  "Acounting",
+  "Procurement",
+  "Development",
+  "HSE",
+  "Produksi",
+  "Cutting",
+  "Finishing",
+  "Mekanik",
+];
+
+const DEFAULT_SHEET_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbx5dm8fldrAMHbIO0qyIGZxnJk4C--KJ1BRvJ28zCN8fZ_8TuEEvPiCTIzTHG0EL8Wpmw/exec";
+
+const DEPT_ALIAS_MAP = {
+  engineering: "Engineering",
+  hrdga: "HRDGA",
+  hrd: "HRDGA",
+  "hrd/ga": "HRDGA",
+  qa: "QA",
+  qc: "QC",
+  ppic: "PPIC",
+  acounting: "Acounting",
+  accounting: "Acounting",
+  procurement: "Procurement",
+  po: "Procurement",
+  development: "Development",
+  hse: "HSE",
+  produksi: "Produksi",
+  cutting: "Cutting",
+  finishing: "Finishing",
+  mekanik: "Mekanik",
+};
+
+function normalizeDeptName(rawDept) {
+  const key = String(rawDept || "")
+    .trim()
+    .toLowerCase();
+  if (DEPT_ALIAS_MAP[key]) return DEPT_ALIAS_MAP[key];
+  const exact = ALLOWED_DEPARTMENTS.find((d) => d.toLowerCase() === key);
+  return exact || "Engineering";
+}
+
 const THEME_OPTIONS = [
   {
     id: "slate",
@@ -106,9 +154,17 @@ export default function SettingsModal({
   onSave,
   onClose,
 }) {
+  const deptPool =
+    Array.isArray(defaultDepartments) && defaultDepartments.length
+      ? defaultDepartments
+      : ALLOWED_DEPARTMENTS;
+
   const [tab, setTab] = useState("appearance");
   const [draft, setDraft] = useState({
     ...settings,
+    departments: [...ALLOWED_DEPARTMENTS],
+    googleSheetWebhookUrl:
+      settings.googleSheetWebhookUrl || DEFAULT_SHEET_WEBHOOK_URL,
     defaultEngSupervisor: settings.defaultEngSupervisor || "Erwin Setiawan",
     defaultEngChief: settings.defaultEngChief || "Yuda Pamungkas",
     defaultEngManagerHrd:
@@ -116,16 +172,15 @@ export default function SettingsModal({
     confirmPin: settings.adminPin || "",
   });
   const [showPin, setShowPin] = useState(false);
-  const [newDept, setNewDept] = useState("");
+  const [newDept, setNewDept] = useState("Engineering");
   const [newCat, setNewCat] = useState("");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
   const handleAddDept = () => {
-    const val = newDept.trim().toUpperCase();
+    const val = normalizeDeptName(newDept);
     if (!val || draft.departments.includes(val)) return;
     setDraft({ ...draft, departments: [...draft.departments, val] });
-    setNewDept("");
   };
 
   const handleRemoveDept = (dept) => {
@@ -226,9 +281,19 @@ export default function SettingsModal({
 
     setSaving(true);
     try {
+      const cleanSheetUrl =
+        (draft.googleSheetWebhookUrl || "").trim() || DEFAULT_SHEET_WEBHOOK_URL;
+      try {
+        localStorage.setItem("wo_gsheet_webhook_url", cleanSheetUrl);
+      } catch {
+        // abaikan
+      }
+
       const payload = {
         ...draft,
         adminPin: cleanPin,
+        departments: [...ALLOWED_DEPARTMENTS],
+        googleSheetWebhookUrl: cleanSheetUrl,
         videoChannelUrl: (draft.videoChannelUrl || "").trim(),
         defaultEngSupervisor: (
           draft.defaultEngSupervisor || "Erwin Setiawan"
@@ -262,7 +327,8 @@ export default function SettingsModal({
                 Pengaturan Sistem, Tampilan & Master Data
               </h3>
               <p className="text-xs text-slate-400">
-                Tersimpan real-time ke Cloud Firestore dan langsung diterapkan ke seluruh menu.
+                Tersimpan real-time ke Cloud Firestore dan langsung diterapkan ke
+                seluruh menu.
               </p>
             </div>
           </div>
@@ -282,8 +348,12 @@ export default function SettingsModal({
             { id: "security", label: "Password & Keamanan", icon: Lock },
             { id: "dashboard", label: "Layout Dashboard", icon: LayoutGrid },
             { id: "document", label: "Format Form IATF", icon: FileText },
-            { id: "notifications", label: "WA, Email & No. Form", icon: Bell },
-            { id: "departments", label: "Departemen", icon: Building2 },
+            {
+              id: "notifications",
+              label: "WA, Email & Google Sheet",
+              icon: Bell,
+            },
+            { id: "departments", label: "Departemen (13)", icon: Building2 },
             { id: "categories", label: "Kategori", icon: Tags },
           ].map((item) => {
             const Icon = item.icon;
@@ -305,11 +375,17 @@ export default function SettingsModal({
           })}
         </div>
 
-        <form onSubmit={handleSave} className="p-5 space-y-5 max-h-[72vh] overflow-y-auto">
+        <form
+          onSubmit={handleSave}
+          className="p-5 space-y-5 max-h-[72vh] overflow-y-auto"
+        >
           {tab === "video" && (
             <div className="space-y-4">
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-xs text-amber-950">
-                Pengaturan ini <strong>hanya dapat diubah oleh Admin</strong>. Masukkan link video (YouTube, Shorts, atau link langsung <code>.mp4</code>) untuk ditampilkan pada bar <strong>INFO & PENGUMUMAN TERBARU</strong> di bagian atas.
+                Pengaturan ini <strong>hanya dapat diubah oleh Admin</strong>.
+                Masukkan link video (YouTube, Shorts, atau link langsung{" "}
+                <code>.mp4</code>) untuk ditampilkan pada bar{" "}
+                <strong>INFO & PENGUMUMAN TERBARU</strong> di bagian atas.
               </div>
 
               <div>
@@ -407,7 +483,8 @@ export default function SettingsModal({
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  Identitas Perusahaan, Nama Sistem & Simbol (Login, Dashboard & Menu)
+                  Identitas Perusahaan, Nama Sistem & Simbol (Login, Dashboard
+                  & Menu)
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -418,7 +495,9 @@ export default function SettingsModal({
                     <input
                       type="text"
                       value={draft.companyName || ""}
-                      onChange={(e) => setDraft({ ...draft, companyName: e.target.value })}
+                      onChange={(e) =>
+                        setDraft({ ...draft, companyName: e.target.value })
+                      }
                       placeholder="Contoh: PT. Sino Indah Jaya"
                       className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm bg-white"
                     />
@@ -431,7 +510,9 @@ export default function SettingsModal({
                     <input
                       type="text"
                       value={draft.appTitle || ""}
-                      onChange={(e) => setDraft({ ...draft, appTitle: e.target.value })}
+                      onChange={(e) =>
+                        setDraft({ ...draft, appTitle: e.target.value })
+                      }
                       placeholder="Contoh: Engineering Work Order & Waiting List"
                       className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm bg-white"
                     />
@@ -445,7 +526,9 @@ export default function SettingsModal({
                   <input
                     type="text"
                     value={draft.loginSubtitle || ""}
-                    onChange={(e) => setDraft({ ...draft, loginSubtitle: e.target.value })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, loginSubtitle: e.target.value })
+                    }
                     placeholder="Deskripsi singkat sistem pada halaman masuk"
                     className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm bg-white"
                   />
@@ -460,7 +543,9 @@ export default function SettingsModal({
                       <button
                         key={sym.id}
                         type="button"
-                        onClick={() => setDraft({ ...draft, brandSymbol: sym.id })}
+                        onClick={() =>
+                          setDraft({ ...draft, brandSymbol: sym.id })
+                        }
                         className={`p-2.5 rounded-xl border text-center text-xs font-semibold transition cursor-pointer ${
                           draft.brandSymbol === sym.id
                             ? "border-blue-600 bg-blue-50 text-blue-800 ring-2 ring-blue-600/20"
@@ -525,12 +610,15 @@ export default function SettingsModal({
                       Foto Background Halaman (Bebas Upload Foto Apa Saja)
                     </h4>
                     <p className="text-[11px] text-slate-600">
-                      Bisa memakai foto pabrik, pemandangan, arsitektur, atau gambar apa saja untuk halaman Login & Dashboard.
+                      Bisa memakai foto pabrik, pemandangan, arsitektur, atau
+                      gambar apa saja untuk halaman Login & Dashboard.
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer shadow-xs">
                     <ImagePlus className="w-4 h-4" />
-                    {draft.customBgImageDataUrl ? "Ganti Foto Background" : "Upload Foto Background"}
+                    {draft.customBgImageDataUrl
+                      ? "Ganti Foto Background"
+                      : "Upload Foto Background"}
                     <input
                       type="file"
                       accept="image/*"
@@ -561,7 +649,9 @@ export default function SettingsModal({
 
                     <div>
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-                        <span>Tingkat Kegelapan Overlay (Agar Teks Tetap Jelas)</span>
+                        <span>
+                          Tingkat Kegelapan Overlay (Agar Teks Tetap Jelas)
+                        </span>
                         <span>{draft.bgOverlayOpacity ?? 55}%</span>
                       </div>
                       <input
@@ -633,7 +723,9 @@ export default function SettingsModal({
                         }`}
                       >
                         <div className="text-xs font-bold">{bg.name}</div>
-                        <div className="text-[10px] text-slate-500">{bg.desc}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {bg.desc}
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -698,7 +790,8 @@ export default function SettingsModal({
           {tab === "security" && (
             <div className="space-y-4">
               <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-900">
-                Ubah <strong>Password / PIN Admin Engineering</strong> di bawah ini. Password baru akan langsung berlaku saat login ke mode Admin.
+                Ubah <strong>Password / PIN Admin Engineering</strong> di bawah
+                ini. Password baru akan langsung berlaku saat login ke mode Admin.
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -759,7 +852,8 @@ export default function SettingsModal({
                     }
                     className="rounded border-slate-300"
                   />
-                  Wajib isi Nama Approval Management saat menaikkan prioritas ke P1 / P2
+                  Wajib isi Nama Approval Management saat menaikkan prioritas ke
+                  P1 / P2
                 </label>
 
                 <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
@@ -862,7 +956,8 @@ export default function SettingsModal({
                     }
                     className="rounded border-slate-300"
                   />
-                  Tampilkan badge status sinkronisasi real-time ("Live") di header
+                  Tampilkan badge status sinkronisasi real-time ("Live")
+                  di header
                 </label>
               </div>
             </div>
@@ -961,7 +1056,8 @@ export default function SettingsModal({
 
               <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
                 <div className="text-xs font-bold text-emerald-950">
-                  Default Nama Departement yang Mengerjakan (Auto-Fill & Editable)
+                  Default Nama Departement yang Mengerjakan (Auto-Fill &
+                  Editable)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
@@ -1063,6 +1159,44 @@ export default function SettingsModal({
                 </div>
               </div>
 
+              <div className="bg-teal-50/70 border border-teal-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-teal-950">
+                    Google Sheet Web App URL (sij.connect01@gmail.com)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        googleSheetWebhookUrl: DEFAULT_SHEET_WEBHOOK_URL,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-300 bg-white text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset URL Default
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={draft.googleSheetWebhookUrl || ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      googleSheetWebhookUrl: e.target.value,
+                    })
+                  }
+                  placeholder={DEFAULT_SHEET_WEBHOOK_URL}
+                  className="w-full px-3.5 py-2 border border-teal-300 rounded-xl text-xs font-mono bg-white"
+                />
+                <p className="text-[11px] text-teal-900">
+                  {draft.lastSheetSyncAt
+                    ? `Sinkronisasi terakhir: ${draft.lastSheetSyncAt} (${draft.lastSheetSyncCount || 0} baris · ${draft.lastSheetSyncTab || "Sheet"})`
+                    : "Belum ada catatan sinkronisasi Google Sheet di Firestore."}
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   Catatan Footer Otomatis di Pesan WA / Email (Opsional)
@@ -1084,27 +1218,32 @@ export default function SettingsModal({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700">
-                  Daftar Departemen ({draft.departments.length})
+                  Daftar Departemen Resmi ({draft.departments.length} /{" "}
+                  {ALLOWED_DEPARTMENTS.length})
                 </span>
                 <button
                   type="button"
                   onClick={() =>
-                    setDraft({ ...draft, departments: [...defaultDepartments] })
+                    setDraft({ ...draft, departments: [...ALLOWED_DEPARTMENTS] })
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Kembalikan Default
+                  Pulihkan 13 Dept Resmi
                 </button>
               </div>
               <div className="flex gap-2">
-                <input
-                  type="text"
+                <select
                   value={newDept}
                   onChange={(e) => setNewDept(e.target.value)}
-                  placeholder="Tambah nama departemen..."
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                />
+                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+                >
+                  {ALLOWED_DEPARTMENTS.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={handleAddDept}
@@ -1143,7 +1282,10 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() =>
-                    setDraft({ ...draft, categories: [...defaultCategories] })
+                    setDraft({
+                      ...draft,
+                      categories: [...(defaultCategories || [])],
+                    })
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
