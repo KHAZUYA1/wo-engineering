@@ -1361,9 +1361,9 @@ export default function FormPreviewModal({
             margin: 0 !important;
             padding: 0 !important;
             width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
-            overflow: visible !important;
+            height: 100% !important;
+            max-height: 287mm !important;
+            overflow: hidden !important;
           }
           body.wo-is-printing > *:not(#wo-print-snapshot) {
             display: none !important;
@@ -1372,13 +1372,15 @@ export default function FormPreviewModal({
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
-            position: static !important;
+            position: fixed !important;
+            inset: 0 !important;
             width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
+            height: 100% !important;
+            max-height: 287mm !important;
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
+            overflow: hidden !important;
             page-break-before: avoid !important;
             page-break-after: avoid !important;
             break-before: avoid !important;
@@ -1390,7 +1392,7 @@ export default function FormPreviewModal({
             width: auto !important;
             height: auto !important;
             max-width: 196mm !important;
-            max-height: 272mm !important;
+            max-height: 278mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
             page-break-inside: avoid !important;
@@ -1482,15 +1484,7 @@ export default function FormPreviewModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleDownloadExcel}
-              disabled={isExportingExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              {isExportingExcel ? "Membuat Excel..." : "Excel (.xlsx)"}
-            </button>
+            {/* Tombol Excel (.xlsx) disembunyikan agar semua prosedur lewat Print Form */}
 
             <button
               type="button"
