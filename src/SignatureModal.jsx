@@ -4,39 +4,95 @@ const STORAGE_KEY = "wo_sij_signature_library_v1";
 
 const DEPT_STAMPS = [
   {
-    id: "ENGINEERING",
+    id: "Engineering",
     label: "Engineering",
     symbol: "GEAR",
     color: "#0f766e",
     bg: "#f0fdfa",
   },
   {
-    id: "HRD",
-    label: "HRD / GA",
+    id: "HRDGA",
+    label: "HRDGA",
     symbol: "SHIELD",
     color: "#1d4ed8",
     bg: "#eff6ff",
   },
   {
-    id: "PRODUKSI",
+    id: "QA",
+    label: "QA",
+    symbol: "CHECK",
+    color: "#047857",
+    bg: "#ecfdf5",
+  },
+  {
+    id: "QC",
+    label: "QC",
+    symbol: "CHECK",
+    color: "#0d9488",
+    bg: "#f0fdfa",
+  },
+  {
+    id: "PPIC",
+    label: "PPIC",
+    symbol: "CROWN",
+    color: "#4338ca",
+    bg: "#eef2ff",
+  },
+  {
+    id: "Acounting",
+    label: "Acounting",
+    symbol: "SHIELD",
+    color: "#334155",
+    bg: "#f8fafc",
+  },
+  {
+    id: "Procurement",
+    label: "Procurement",
+    symbol: "GEAR",
+    color: "#0369a1",
+    bg: "#f0f9ff",
+  },
+  {
+    id: "Development",
+    label: "Development",
+    symbol: "BOLT",
+    color: "#7c3aed",
+    bg: "#f5f3ff",
+  },
+  {
+    id: "HSE",
+    label: "HSE",
+    symbol: "SHIELD",
+    color: "#b91c1c",
+    bg: "#fef2f2",
+  },
+  {
+    id: "Produksi",
     label: "Produksi",
     symbol: "BOLT",
     color: "#b45309",
     bg: "#fffbeb",
   },
   {
-    id: "QUALITY",
-    label: "Quality / IATF",
-    symbol: "CHECK",
-    color: "#047857",
-    bg: "#ecfdf5",
+    id: "Cutting",
+    label: "Cutting",
+    symbol: "GEAR",
+    color: "#0f766e",
+    bg: "#f0fdfa",
   },
   {
-    id: "MANAGEMENT",
-    label: "Management",
-    symbol: "CROWN",
-    color: "#334155",
-    bg: "#f8fafc",
+    id: "Finishing",
+    label: "Finishing",
+    symbol: "CHECK",
+    color: "#15803d",
+    bg: "#f0fdf4",
+  },
+  {
+    id: "Mekanik",
+    label: "Mekanik",
+    symbol: "GEAR",
+    color: "#1e293b",
+    bg: "#f1f5f9",
   },
 ];
 
@@ -45,30 +101,30 @@ const DEFAULT_PROFILES = [
     id: "preset-erwin",
     name: "Erwin Setiawan",
     role: "SUPERVISOR",
-    dept: "ENGINEERING",
+    dept: "Engineering",
     mode: "hybrid",
     imageData: "",
-    stampId: "ENGINEERING",
+    stampId: "Engineering",
     updatedAt: "Preset",
   },
   {
     id: "preset-yuda",
     name: "Yuda Pamungkas",
     role: "CHIEF",
-    dept: "ENGINEERING",
+    dept: "Engineering",
     mode: "hybrid",
     imageData: "",
-    stampId: "ENGINEERING",
+    stampId: "Engineering",
     updatedAt: "Preset",
   },
   {
     id: "preset-widya",
     name: "Widya Januar Kurniawan",
     role: "MANAGER HRD",
-    dept: "HRD",
+    dept: "HRDGA",
     mode: "hybrid",
     imageData: "",
-    stampId: "HRD",
+    stampId: "HRDGA",
     updatedAt: "Preset",
   },
 ];
@@ -319,7 +375,7 @@ export default function SignatureModal({
   const [signerName, setSignerName] = useState("");
   const [signerRole, setSignerRole] = useState(slotLabel);
   const [mode, setMode] = useState("hybrid");
-  const [stampId, setStampId] = useState("ENGINEERING");
+  const [stampId, setStampId] = useState("Engineering");
   const [imageData, setImageData] = useState("");
   const [penColor, setPenColor] = useState("#0f172a");
   const [saveToLibrary, setSaveToLibrary] = useState(true);
@@ -331,7 +387,10 @@ export default function SignatureModal({
     setSignerName(initialApproval?.signerName || "");
     setSignerRole(initialApproval?.signerRole || slotLabel);
     setMode(initialApproval?.mode || "hybrid");
-    setStampId(initialApproval?.stampId || "ENGINEERING");
+    const matchedStamp = DEPT_STAMPS.find(
+      (s) => s.id.toLowerCase() === String(initialApproval?.stampId || "").toLowerCase(),
+    );
+    setStampId(matchedStamp ? matchedStamp.id : "Engineering");
     setImageData(initialApproval?.imageData || "");
     setSelectedProfileId(initialApproval?.profileId || "");
   }, [isOpen, initialApproval, slotLabel]);
@@ -438,7 +497,10 @@ export default function SignatureModal({
     setSelectedProfileId(profile.id);
     setSignerName(profile.name);
     setSignerRole(profile.role || slotLabel);
-    setStampId(profile.stampId || "ENGINEERING");
+    const matchedStamp = DEPT_STAMPS.find(
+      (s) => s.id.toLowerCase() === String(profile.stampId || "").toLowerCase(),
+    );
+    setStampId(matchedStamp ? matchedStamp.id : "Engineering");
     setMode(profile.mode || "hybrid");
     setImageData(profile.imageData || "");
 
@@ -583,8 +645,11 @@ export default function SignatureModal({
               {filteredProfiles.map((prof) => {
                 const isSelected = selectedProfileId === prof.id;
                 const profStamp =
-                  DEPT_STAMPS.find((s) => s.id === prof.stampId) ||
-                  DEPT_STAMPS[0];
+                  DEPT_STAMPS.find(
+                    (s) =>
+                      s.id.toLowerCase() ===
+                      String(prof.stampId || "").toLowerCase(),
+                  ) || DEPT_STAMPS[0];
                 return (
                   <div
                     key={prof.id}
@@ -629,7 +694,8 @@ export default function SignatureModal({
                             backgroundColor: profStamp.bg,
                           }}
                         >
-                          {profStamp.symbol} • {(prof.mode || "hybrid").toUpperCase()}
+                          {profStamp.symbol} •{" "}
+                          {(prof.mode || "hybrid").toUpperCase()}
                         </span>
                       )}
                       <span className="text-[10px] font-semibold text-teal-700">
@@ -766,7 +832,7 @@ export default function SignatureModal({
 
             <div>
               <div className="mb-1.5 text-xs font-semibold text-slate-700">
-                Simbol / Stempel Departemen
+                Simbol / Stempel Departemen ({DEPT_STAMPS.length})
               </div>
               <div className="flex flex-wrap gap-2">
                 {DEPT_STAMPS.map((st) => (
