@@ -14,6 +14,7 @@ import {
 import ExcelJS from "exceljs";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
+import SignatureModal, { ApprovalBadgeRenderer } from "./SignatureModal";
 
 const DEFAULT_ENG_NAMES = {
   admin: "",
@@ -32,6 +33,22 @@ const MISSING_LABEL_MAP = {
   "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
   "TTD Elektronik CHIEF Engineering": "TTD Chief (Engineering)",
   "TTD Elektronik MANAGER HRD Engineering": "TTD Manager HRD (Engineering)",
+};
+
+const SLOT_LABELS = {
+  req_by: "Request By (Peminta)",
+  req_spv: "Supervisor (Peminta)",
+  req_chief: "Chief (Peminta)",
+  req_mgr: "Manager (Peminta)",
+  req_gm: "GM (Peminta)",
+  eng_admin: "Admin (Engineering)",
+  eng_spv: "Supervisor (Engineering)",
+  eng_chief: "Chief (Engineering)",
+  eng_hrd: "Manager HRD (Engineering)",
+  eng_presdir: "President Director",
+  vendor_sec: "Section Head (Vendor)",
+  vendor_proj: "Project Section Head (Vendor)",
+  vendor_pic: "Vendor",
 };
 
 function getStorageKey(ticketId) {
@@ -90,125 +107,58 @@ function TickBox({ checked }) {
 
 function SignatureSlot({
   slotKey,
+  slotLabel,
   esignEnabled,
   signatureData,
-  onChangeSignature,
+  approvalMeta,
+  onOpenModal,
+  onClearSignature,
   className = "h-12",
 }) {
-  const canvasRef = useRef(null);
-  const drawingRef = useRef(false);
-  const lastPosRef = useRef({ x: 0, y: 0 });
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !esignEnabled) return;
-    const rect = canvas.getBoundingClientRect();
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const w = Math.max(60, Math.floor(rect.width || 120));
-    const h = Math.max(32, Math.floor(rect.height || 48));
-
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
-    }
-
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    if (signatureData) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-      };
-      img.src = signatureData;
-    }
-  }, [signatureData, esignEnabled]);
-
-  const getPoint = (e) => {
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches?.[0]?.clientX ?? e.clientX;
-    const clientY = e.touches?.[0]?.clientY ?? e.clientY;
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top,
-    };
-  };
-
-  const startDraw = (e) => {
-    if (!esignEnabled) return;
-    e.preventDefault();
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    drawingRef.current = true;
-    lastPosRef.current = getPoint(e);
-  };
-
-  const moveDraw = (e) => {
-    if (!esignEnabled || !drawingRef.current) return;
-    e.preventDefault();
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-
-    const pt = getPoint(e);
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(lastPosRef.current.x, lastPosRef.current.y);
-    ctx.lineTo(pt.x, pt.y);
-    ctx.stroke();
-    lastPosRef.current = pt;
-  };
-
-  const endDraw = () => {
-    if (!drawingRef.current) return;
-    drawingRef.current = false;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    onChangeSignature(slotKey, canvas.toDataURL("image/png"));
-  };
-
   return (
     <div
       data-sig-key={slotKey}
-      className={`relative w-full ${className} select-none`}
+      onClick={() => {
+        if (esignEnabled) onOpenModal(slotKey, slotLabel);
+      }}
+      title={
+        esignEnabled
+          ? `Klik untuk membuka Signature Studio (${slotLabel})`
+          : undefined
+      }
+      className={`relative w-full ${className} select-none flex items-center justify-center overflow-hidden ${
+        esignEnabled
+          ? "cursor-pointer bg-sky-50/40 hover:bg-teal-50/70 transition-colors"
+          : ""
+      }`}
     >
-      {esignEnabled ? (
-        <>
-          <canvas
-            ref={canvasRef}
-            onMouseDown={startDraw}
-            onMouseMove={moveDraw}
-            onMouseUp={endDraw}
-            onMouseLeave={endDraw}
-            onTouchStart={startDraw}
-            onTouchMove={moveDraw}
-            onTouchEnd={endDraw}
-            className="w-full h-full touch-none cursor-crosshair bg-sky-50/40 no-print"
-          />
-          {signatureData && (
-            <button
-              type="button"
-              onClick={() => onChangeSignature(slotKey, "")}
-              className="no-print absolute top-0.5 right-0.5 px-1.5 py-0.5 text-[9px] rounded bg-white/90 hover:bg-rose-50 text-rose-700 border border-slate-300 cursor-pointer"
-              title="Hapus TTD ini"
-            >
-              Hapus
-            </button>
-          )}
-        </>
+      {approvalMeta ? (
+        <ApprovalBadgeRenderer approval={approvalMeta} compact />
       ) : signatureData ? (
         <img
           src={signatureData}
-          alt="TTD Elektronik"
+          alt={`TTD ${slotLabel}`}
           className="w-full h-full object-contain pointer-events-none"
         />
+      ) : esignEnabled ? (
+        <span className="no-print text-[9px] font-medium text-teal-700/80 px-1 text-center leading-tight">
+          + Klik TTD / Stempel
+        </span>
       ) : null}
+
+      {esignEnabled && (signatureData || approvalMeta) && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClearSignature(slotKey);
+          }}
+          className="no-print absolute top-0.5 right-0.5 px-1.5 py-0.5 text-[8.5px] rounded bg-white/95 hover:bg-rose-50 text-rose-700 border border-slate-300 cursor-pointer shadow-xs"
+          title="Hapus TTD ini"
+        >
+          Hapus
+        </button>
+      )}
     </div>
   );
 }
@@ -261,6 +211,8 @@ export default function FormPreviewModal({
 }) {
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
+  const [approvalMetas, setApprovalMetas] = useState({});
+  const [activeSigModal, setActiveSigModal] = useState(null); // { key, label }
   const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
@@ -289,8 +241,13 @@ export default function FormPreviewModal({
       ...(ticket?.signatures || {}),
       ...(saved?.signatures || {}),
     };
+    const mergedMetas = {
+      ...(ticket?.approvalMetas || {}),
+      ...(saved?.approvalMetas || {}),
+    };
 
     setSignatures(mergedSignatures);
+    setApprovalMetas(mergedMetas);
     setSavedSigHash(
       computeSignaturesHash(saved?.signatures || ticket?.signatures || {}),
     );
@@ -335,11 +292,13 @@ export default function FormPreviewModal({
 
   const verifyAndPersist = (
     nextSignatures = signatures,
+    nextMetas = approvalMetas,
     nextEngNames = engNames,
     nextSignedBy = signedBy,
   ) => {
     const payload = {
       signatures: nextSignatures,
+      approvalMetas: nextMetas,
       engNames: nextEngNames,
       signedBy: nextSignedBy,
       updatedAt: new Date().toISOString(),
@@ -360,39 +319,73 @@ export default function FormPreviewModal({
   };
 
   const handleSaveButtonClick = () => {
-    const ok = verifyAndPersist(signatures, engNames, signedBy);
+    const ok = verifyAndPersist(signatures, approvalMetas, engNames, signedBy);
     setSaveStatus(ok ? "saved" : "error");
     setTimeout(() => setSaveStatus(""), 2500);
   };
 
-  const handleSignatureChange = (slotKey, dataUrl) => {
-    setSignatures((prev) => {
-      const next = { ...prev };
-      if (dataUrl) {
-        next[slotKey] = dataUrl;
-      } else {
-        delete next[slotKey];
-      }
-      const nextHash = computeSignaturesHash(next);
-      const payload = {
-        signatures: next,
-        engNames,
-        signedBy,
-        updatedAt: new Date().toISOString(),
-      };
-      const ok = savePreviewState(ticket.id, payload);
-      const reloaded = loadSavedPreviewState(ticket.id);
-      const reloadedHash = computeSignaturesHash(reloaded?.signatures || {});
-      if (ok && nextHash !== "" && reloadedHash === nextHash) {
-        setSavedSigHash(reloadedHash);
-      } else {
-        setSavedSigHash("");
-      }
-      if (typeof onSaveSignatures === "function") {
-        onSaveSignatures(ticket.id, payload);
-      }
-      return next;
-    });
+  const handleApplyFromModal = (modalPayload) => {
+    const { slotKey, imageData } = modalPayload;
+    const nextSignatures = { ...signatures };
+    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
+    nextSignatures[slotKey] =
+      imageData && imageData.startsWith("data:image/")
+        ? imageData
+        : `stamp:${modalPayload.stampId || "OK"}:${modalPayload.hash || Date.now()}`;
+
+    const nextMetas = {
+      ...approvalMetas,
+      [slotKey]: modalPayload,
+    };
+
+    setSignatures(nextSignatures);
+    setApprovalMetas(nextMetas);
+
+    const payload = {
+      signatures: nextSignatures,
+      approvalMetas: nextMetas,
+      engNames,
+      signedBy,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const ok = savePreviewState(ticket.id, payload);
+    const reloaded = loadSavedPreviewState(ticket.id);
+    const nextHash = computeSignaturesHash(nextSignatures);
+    const reloadedHash = computeSignaturesHash(reloaded?.signatures || {});
+
+    if (ok && nextHash !== "" && reloadedHash === nextHash) {
+      setSavedSigHash(reloadedHash);
+    } else {
+      setSavedSigHash("");
+    }
+    if (typeof onSaveSignatures === "function") {
+      onSaveSignatures(ticket.id, payload);
+    }
+  };
+
+  const handleClearSignature = (slotKey) => {
+    const nextSignatures = { ...signatures };
+    delete nextSignatures[slotKey];
+    const nextMetas = { ...approvalMetas };
+    delete nextMetas[slotKey];
+
+    setSignatures(nextSignatures);
+    setApprovalMetas(nextMetas);
+
+    const payload = {
+      signatures: nextSignatures,
+      approvalMetas: nextMetas,
+      engNames,
+      signedBy,
+      updatedAt: new Date().toISOString(),
+    };
+    savePreviewState(ticket.id, payload);
+    const nextHash = computeSignaturesHash(nextSignatures);
+    setSavedSigHash(nextHash);
+    if (typeof onSaveSignatures === "function") {
+      onSaveSignatures(ticket.id, payload);
+    }
   };
 
   const handleEngNameChange = (field, value) => {
@@ -400,6 +393,7 @@ export default function FormPreviewModal({
       const next = { ...prev, [field]: value };
       savePreviewState(ticket.id, {
         signatures,
+        approvalMetas,
         engNames: next,
         signedBy,
         updatedAt: new Date().toISOString(),
@@ -412,6 +406,7 @@ export default function FormPreviewModal({
     setSignedBy(value);
     savePreviewState(ticket.id, {
       signatures,
+      approvalMetas,
       engNames,
       signedBy: value,
       updatedAt: new Date().toISOString(),
@@ -420,20 +415,18 @@ export default function FormPreviewModal({
 
   const clearAllSignatures = () => {
     setSignatures({});
+    setApprovalMetas({});
     setSavedSigHash("");
-    savePreviewState(ticket.id, {
+    const payload = {
       signatures: {},
+      approvalMetas: {},
       engNames,
       signedBy,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    savePreviewState(ticket.id, payload);
     if (typeof onSaveSignatures === "function") {
-      onSaveSignatures(ticket.id, {
-        signatures: {},
-        engNames,
-        signedBy,
-        updatedAt: new Date().toISOString(),
-      });
+      onSaveSignatures(ticket.id, payload);
     }
   };
 
@@ -600,10 +593,15 @@ export default function FormPreviewModal({
           }
         });
 
+        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
-          if (dataUrl && dataUrl.startsWith("data:image/")) {
+          if (
+            !approvalMetas?.[key] &&
+            dataUrl &&
+            dataUrl.startsWith("data:image/")
+          ) {
             slotEl.innerHTML = "";
             const img = clonedDoc.createElement("img");
             img.src = dataUrl;
@@ -638,15 +636,6 @@ export default function FormPreviewModal({
           clonedSheet.style.color = "#000000";
           clonedSheet.style.lineHeight = "1.35";
 
-          clonedSheet.querySelectorAll(":scope > div").forEach((divEl) => {
-            if (!divEl.querySelector("table")) {
-              divEl.style.lineHeight = "1.35";
-              divEl.style.paddingTop = "4px";
-              divEl.style.paddingBottom = "4px";
-              divEl.style.color = "#000000";
-            }
-          });
-
           clonedSheet.querySelectorAll("[class*='emerald']").forEach((hdr) => {
             hdr.style.backgroundColor = "#d1fae5";
             if (hdr.tagName === "TH" || hdr.tagName === "TD") {
@@ -658,39 +647,6 @@ export default function FormPreviewModal({
             hdr.style.backgroundColor = "#f1f5f9";
             if (hdr.tagName === "TH" || hdr.tagName === "TD") {
               hdr.style.color = "#000000";
-            }
-          });
-
-          clonedSheet.querySelectorAll(".wo-tickbox").forEach((box) => {
-            box.style.display = "inline-flex";
-            box.style.alignItems = "center";
-            box.style.justifyContent = "center";
-            box.style.verticalAlign = "middle";
-            box.style.lineHeight = "0";
-            box.style.paddingTop = "0";
-            box.style.paddingBottom = "0";
-          });
-
-          clonedSheet.querySelectorAll("th, td").forEach((cell) => {
-            const isDescCell =
-              cell.closest("tbody tr.h-16, tbody tr.h-20") !== null;
-            cell.style.lineHeight = "1.3";
-            cell.style.verticalAlign = isDescCell ? "top" : "middle";
-            cell.style.paddingTop = isDescCell ? "5px" : "4px";
-            cell.style.paddingBottom = isDescCell ? "7px" : "5px";
-
-            if (
-              !isDescCell &&
-              !cell.querySelector("img, canvas, svg") &&
-              cell.childNodes.length > 0
-            ) {
-              const wrapper = clonedDoc.createElement("div");
-              wrapper.style.transform = "translateY(-2.5px)";
-              wrapper.style.lineHeight = "1.3";
-              while (cell.firstChild) {
-                wrapper.appendChild(cell.firstChild);
-              }
-              cell.appendChild(wrapper);
             }
           });
         }
@@ -944,16 +900,11 @@ export default function FormPreviewModal({
       spans8.forEach(([s, e], idx) => {
         if (s !== e) ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        if (signatures[reqSigKeys[idx]]) {
-          addBase64ImageToExcel(
-            wb,
-            ws,
-            signatures[reqSigKeys[idx]],
-            s,
-            reqSigRow,
-            100,
-            38,
-          );
+        const sig = signatures[reqSigKeys[idx]];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, reqSigRow, 100, 38);
+        } else if (approvalMetas[reqSigKeys[idx]]) {
+          ws.getCell(r, s).value = `APPROVED (${approvalMetas[reqSigKeys[idx]].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 38;
@@ -1012,16 +963,11 @@ export default function FormPreviewModal({
       spans8.forEach(([s, e], idx) => {
         if (s !== e) ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        if (signatures[engSigKeys[idx]]) {
-          addBase64ImageToExcel(
-            wb,
-            ws,
-            signatures[engSigKeys[idx]],
-            s,
-            engSigRow,
-            100,
-            38,
-          );
+        const sig = signatures[engSigKeys[idx]];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, engSigRow, 100, 38);
+        } else if (approvalMetas[engSigKeys[idx]]) {
+          ws.getCell(r, s).value = `APPROVED (${approvalMetas[engSigKeys[idx]].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 38;
@@ -1220,16 +1166,11 @@ export default function FormPreviewModal({
       vendorSpans.forEach(({ s, e, key }) => {
         ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        if (signatures[key]) {
-          addBase64ImageToExcel(
-            wb,
-            ws,
-            signatures[key],
-            s,
-            vendorSigRow,
-            120,
-            40,
-          );
+        const sig = signatures[key];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, vendorSigRow, 120, 40);
+        } else if (approvalMetas[key]) {
+          ws.getCell(r, s).value = `APPROVED (${approvalMetas[key].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 42;
@@ -1469,6 +1410,17 @@ export default function FormPreviewModal({
           document.body,
         )}
 
+      {/* Jendela Khusus Signature Studio */}
+      <SignatureModal
+        isOpen={Boolean(activeSigModal)}
+        onClose={() => setActiveSigModal(null)}
+        docNumber={ticket.id || "WO-DRAFT"}
+        slotKey={activeSigModal?.key || ""}
+        slotLabel={activeSigModal?.label || ""}
+        initialApproval={activeSigModal ? approvalMetas[activeSigModal.key] : null}
+        onApply={handleApplyFromModal}
+      />
+
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
         {/* Toolbar Preview */}
         <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
@@ -1597,8 +1549,8 @@ export default function FormPreviewModal({
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
               {esignEnabled
-                ? "Klik & seret di dalam kotak TTD untuk membubuhkan TTD Elektronik, lalu pastikan klik Simpan TTD."
-                : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk menggambar)."}
+                ? "Klik kotak TTD mana saja untuk membuka Signature Studio (coret, drag-drop gambar, stempel departemen, QR, atau pilih dari bar samping)."
+                : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk mengisi/mengubah)."}
             </span>
             {!canPrint ? (
               <span className="inline-flex items-start gap-1.5 text-amber-950 font-medium leading-snug">
@@ -1851,10 +1803,15 @@ export default function FormPreviewModal({
                     <td key={key} className="border border-black p-0.5">
                       <SignatureSlot
                         slotKey={key}
+                        slotLabel={SLOT_LABELS[key]}
                         esignEnabled={esignEnabled}
                         signatureData={signatures[key]}
-                        onChangeSignature={handleSignatureChange}
-                        className="h-13"
+                        approvalMeta={approvalMetas[key]}
+                        onOpenModal={(k, lbl) =>
+                          setActiveSigModal({ key: k, label: lbl })
+                        }
+                        onClearSignature={handleClearSignature}
+                        className="h-14"
                       />
                     </td>
                   ))}
@@ -1915,10 +1872,15 @@ export default function FormPreviewModal({
                     <td key={key} className="border border-black p-0.5">
                       <SignatureSlot
                         slotKey={key}
+                        slotLabel={SLOT_LABELS[key]}
                         esignEnabled={esignEnabled}
                         signatureData={signatures[key]}
-                        onChangeSignature={handleSignatureChange}
-                        className="h-13"
+                        approvalMeta={approvalMetas[key]}
+                        onOpenModal={(k, lbl) =>
+                          setActiveSigModal({ key: k, label: lbl })
+                        }
+                        onClearSignature={handleClearSignature}
+                        className="h-14"
                       />
                     </td>
                   ))}
@@ -2175,9 +2137,14 @@ export default function FormPreviewModal({
                     >
                       <SignatureSlot
                         slotKey={item.key}
+                        slotLabel={SLOT_LABELS[item.key]}
                         esignEnabled={esignEnabled}
                         signatureData={signatures[item.key]}
-                        onChangeSignature={handleSignatureChange}
+                        approvalMeta={approvalMetas[item.key]}
+                        onOpenModal={(k, lbl) =>
+                          setActiveSigModal({ key: k, label: lbl })
+                        }
+                        onClearSignature={handleClearSignature}
                         className="h-16"
                       />
                     </td>
