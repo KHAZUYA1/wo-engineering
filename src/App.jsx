@@ -74,6 +74,9 @@ const ALLOWED_DEPARTMENTS = [
 
 const DEFAULT_DEPARTMENTS = [...ALLOWED_DEPARTMENTS];
 
+const DEFAULT_SHEET_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbx5dm8fldrAMHbIO0qyIGZxnJk4C--KJ1BRvJ28zCN8fZ_8TuEEvPiCTIzTHG0EL8Wpmw/exec";
+
 const DEPT_ALIAS_MAP = {
   engineering: "Engineering",
   hrdga: "HRDGA",
@@ -130,7 +133,10 @@ const DEFAULT_SETTINGS = {
   adminPin: "Ypdf091001",
   targetWhatsapp: "6282270189045",
   targetEmail: "yuda@pgcm.co.kr",
-  googleSheetWebhookUrl: "",
+  googleSheetWebhookUrl: DEFAULT_SHEET_WEBHOOK_URL,
+  lastSheetSyncAt: "",
+  lastSheetSyncCount: 0,
+  lastSheetSyncTab: "",
   notifFooterNote: "",
   ticketPrefix: "WO",
   theme: "slate",
@@ -609,6 +615,10 @@ export default function App() {
         setSettings((prev) => ({
           ...prev,
           ...data,
+          googleSheetWebhookUrl:
+            data.googleSheetWebhookUrl ||
+            prev.googleSheetWebhookUrl ||
+            DEFAULT_SHEET_WEBHOOK_URL,
           departments: ALLOWED_DEPARTMENTS,
         }));
       }
@@ -652,6 +662,9 @@ export default function App() {
     if (session?.role !== "admin") return;
     const normalizedSettings = {
       ...newSettings,
+      googleSheetWebhookUrl:
+        (newSettings.googleSheetWebhookUrl || "").trim() ||
+        DEFAULT_SHEET_WEBHOOK_URL,
       departments: ALLOWED_DEPARTMENTS,
     };
     await setDoc(doc(db, "settings", "wo_config"), normalizedSettings, {
@@ -1346,21 +1359,20 @@ export default function App() {
   };
 
   const handleSyncToGoogleSheet = async () => {
-    const webhookUrl =
+    const cleanUrl = (
       settings.googleSheetWebhookUrl ||
-      window.prompt(
-        "Tempel URL Web App Google Apps Script (berakhiran /exec):",
-        localStorage.getItem("wo_gsheet_webhook_url") || "",
-      );
+      localStorage.getItem("wo_gsheet_webhook_url") ||
+      DEFAULT_SHEET_WEBHOOK_URL
+    ).trim();
 
-    if (!webhookUrl || !webhookUrl.trim()) return;
-    const cleanUrl = webhookUrl.trim();
+    if (!cleanUrl) return;
     localStorage.setItem("wo_gsheet_webhook_url", cleanUrl);
 
     setIsSyncingSheet(true);
     try {
-      const sourceList =
-        activeTab === "history" ? completedTickets : tickets;
+      const sourceList = activeTab === "history" ? completedTickets : tickets;
+      const sheetName =
+        activeTab === "history" ? "History Selesai" : "Semua Data WO";
 
       const rows = sourceList.map((t, idx) => [
         idx + 1,
@@ -1388,18 +1400,35 @@ export default function App() {
         method: "POST",
         mode: "no-cors",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sheetName:
-            activeTab === "history" ? "History Selesai" : "Semua Data WO",
-          rows,
-        }),
+        body: JSON.stringify({ sheetName, rows }),
       });
 
-      alert(
-        `Berhasil mengirim ${rows.length} baris ke Google Sheets (${
-          activeTab === "history" ? "History Selesai" : "Semua Data WO"
-        }).`,
+      const syncedAt = new Date().toLocaleString("id-ID");
+      await setDoc(
+        doc(db, "settings", "wo_config"),
+        {
+          googleSheetWebhookUrl: cleanUrl,
+          lastSheetSyncAt: syncedAt,
+          lastSheetSyncCount: rows.length,
+          lastSheetSyncTab: sheetName,
+        },
+        { merge: true },
       );
+
+      setNotifBanner({
+        ticket: sourceList[0] || {
+          id: "REPORT-SHEET",
+          department: "Engineering",
+          priority: "P3",
+          status: activeTab === "history" ? "Done" : "Waiting List",
+          requesterName: session?.name || "Admin",
+          title: `Sinkronisasi ${sheetName}`,
+          description: `Sinkronisasi ${rows.length} baris ke Google Sheets`,
+          createdAt: syncedAt,
+        },
+        eventType: "MANUAL_LOG",
+        message: `Report terkirim ke Google Sheets (${sheetName}, ${rows.length} baris) pada ${syncedAt} dan statusnya tersinkron real-time ke Firestore.`,
+      });
     } catch (err) {
       console.error("Gagal kirim ke Google Sheets:", err);
       alert(
@@ -1971,6 +2000,9 @@ export default function App() {
                 </div>
                 <p className="text-[11px] text-slate-300 truncate">
                   {settings.companyName} · Standar Form: {settings.docNumber}
+                  {settings.lastSheetSyncAt
+                    ? ` · Sheet Sync: ${settings.lastSheetSyncAt}`
+                    : ""}
                 </p>
               </div>
             </div>
