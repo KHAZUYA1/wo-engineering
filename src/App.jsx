@@ -52,6 +52,8 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  FolderKanban,
+  ListFilter,
 } from "lucide-react";
 
 const DEFAULT_DEPARTMENTS = [
@@ -491,6 +493,10 @@ export default function App() {
   const [filterPriority, setFilterPriority] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
 
+  // Pengelompokan per departemen
+  const [groupByDept, setGroupByDept] = useState(true);
+  const [collapsedDepts, setCollapsedDepts] = useState({});
+
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState(null);
 
@@ -731,12 +737,16 @@ export default function App() {
         name: loginName.trim(),
         department: "ENGINEERING",
       });
+      setFilterDept("ALL");
+      setGroupByDept(true);
     } else {
       setSession({
         role: "user",
         name: loginName.trim(),
         department: loginDept,
       });
+      setFilterDept(loginDept);
+      setGroupByDept(false);
     }
   };
 
@@ -745,6 +755,8 @@ export default function App() {
     setLoginPin("");
     setLoginError("");
     setLoginPhotoOnly(false);
+    setFilterDept("ALL");
+    setGroupByDept(true);
   };
 
   const activeQueue = useMemo(() => {
@@ -770,10 +782,39 @@ export default function App() {
     [tickets],
   );
 
+  // Hitung jumlah request per departemen berdasarkan tab aktif (Waiting List / Selesai)
+  const deptCounts = useMemo(() => {
+    const base = activeTab === "queue" ? activeQueue : completedTickets;
+    const map = {};
+    base.forEach((t) => {
+      const dept = (t.department || "LAINNYA").toUpperCase();
+      map[dept] = (map[dept] || 0) + 1;
+    });
+    return map;
+  }, [activeTab, activeQueue, completedTickets]);
+
+  const deptTabs = useMemo(() => {
+    const configured = (settings.departments || DEFAULT_DEPARTMENTS).map((d) =>
+      d.toUpperCase(),
+    );
+    const fromTickets = Object.keys(deptCounts);
+    const merged = Array.from(new Set([...configured, ...fromTickets]));
+    if (session?.role === "user" && session.department) {
+      const userDept = session.department.toUpperCase();
+      return [
+        userDept,
+        ...merged.filter((d) => d !== userDept),
+      ];
+    }
+    return merged;
+  }, [settings.departments, deptCounts, session]);
+
   const filteredTickets = useMemo(() => {
     const base = activeTab === "queue" ? activeQueue : completedTickets;
     return base.filter((t) => {
-      if (filterDept !== "ALL" && t.department !== filterDept) return false;
+      const dept = (t.department || "LAINNYA").toUpperCase();
+      if (filterDept !== "ALL" && dept !== filterDept.toUpperCase())
+        return false;
       if (filterPriority !== "ALL" && t.priority !== filterPriority)
         return false;
       if (filterStatus !== "ALL" && t.status !== filterStatus) return false;
@@ -807,6 +848,38 @@ export default function App() {
     filterStatus,
     searchQuery,
   ]);
+
+  const groupedTickets = useMemo(() => {
+    const groups = {};
+    filteredTickets.forEach((ticket) => {
+      const dept = (ticket.department || "LAINNYA").toUpperCase();
+      if (!groups[dept]) groups[dept] = [];
+      groups[dept].push(ticket);
+    });
+    return Object.entries(groups).sort(([a], [b]) => {
+      if (session?.role === "user") {
+        const mine = session.department.toUpperCase();
+        if (a === mine) return -1;
+        if (b === mine) return 1;
+      }
+      return a.localeCompare(b);
+    });
+  }, [filteredTickets, session]);
+
+  const toggleDeptCollapse = (dept) => {
+    setCollapsedDepts((prev) => ({
+      ...prev,
+      [dept]: !prev[dept],
+    }));
+  };
+
+  const setAllDeptsCollapsed = (collapsed) => {
+    const next = {};
+    groupedTickets.forEach(([dept]) => {
+      next[dept] = collapsed;
+    });
+    setCollapsedDepts(next);
+  };
 
   const openCreateModal = () => {
     setEditingTicket({
@@ -1243,6 +1316,214 @@ export default function App() {
   const activeVideoSource = videoUploadedUrl || settings.videoChannelUrl || "";
   const embedVideo = getEmbeddableVideoInfo(activeVideoSource);
 
+  const renderTicketCard = (ticket) => {
+    const pMeta = PRIORITY_META[ticket.priority] || PRIORITY_META.P3;
+    const sMeta = STATUS_META[ticket.status] || STATUS_META["Waiting List"];
+    const StatusIcon = sMeta.icon;
+    const queuePos = queuePositionMap[ticket.id];
+    const headChain = [
+      ticket.reqSupervisor && `SPV: ${ticket.reqSupervisor}`,
+      ticket.reqChief && `Chief: ${ticket.reqChief}`,
+      ticket.reqManager && `Mgr: ${ticket.reqManager}`,
+      ticket.reqGm && `GM: ${ticket.reqGm}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const canUserEditOrWithdraw =
+      session.role === "user" && ticket.status !== "Done";
+    const cardPadClass =
+      settings.cardDensity === "compact" ? "p-3.5 sm:p-4" : "p-4 sm:p-5";
+
+    return (
+      <CalmCard
+        key={ticket.id}
+        motionMode={motionMode}
+        className={`bg-white/94 backdrop-blur-xl rounded-2xl border border-white/80 ${cardPadClass} shadow-md`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="space-y-2.5 flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              {activeTab === "queue" && queuePos && (
+                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-teal-900 text-white text-xs font-bold">
+                  Antrian #{queuePos}
+                </span>
+              )}
+              <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-lg">
+                {ticket.id}
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">
+                <Building2 className="w-3.5 h-3.5" />
+                {ticket.department}
+              </span>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
+                {ticket.jobType || "Repair"}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${pMeta.badge}`}
+              >
+                <span className={`w-2 h-2 rounded-full ${pMeta.dot}`} />
+                {pMeta.short}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${sMeta.badge}`}
+              >
+                <StatusIcon className="w-3.5 h-3.5" />
+                {ticket.status}
+              </span>
+            </div>
+
+            <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+              {ticket.description}
+            </p>
+
+            {ticket.photoDataUrl && (
+              <div className="pt-1">
+                <img
+                  src={ticket.photoDataUrl}
+                  alt="Foto Masalah / Permintaan"
+                  className="h-24 w-auto max-w-xs object-cover rounded-xl border border-slate-200"
+                />
+              </div>
+            )}
+
+            <div className="bg-teal-50/60 border border-teal-200/70 rounded-xl p-3 text-xs text-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="flex items-center gap-1.5">
+                <FileCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
+                <span>
+                  <strong>Form IATF:</strong> {settings.docNumber}
+                </span>
+              </div>
+              <div>
+                <strong>Divisi Head:</strong>{" "}
+                {headChain || "TTD Manual Pada Form Cetak"}
+              </div>
+              <div>
+                <strong>Berkas Fisik:</strong> {ticket.handoverStatus}
+              </div>
+            </div>
+
+            {ticket.approvedByManagement && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-950 flex flex-wrap items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Disetujui Management:</strong>{" "}
+                  {ticket.approvedByManagement}
+                  {ticket.escalationReason
+                    ? ` — Alasan: ${ticket.escalationReason}`
+                    : ""}
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
+              <span>
+                Yang Meminta: <strong>{ticket.requesterName}</strong>
+                {ticket.requesterNip ? ` (${ticket.requesterNip})` : ""}
+              </span>
+              <span>
+                Departemen: <strong>{ticket.department}</strong>
+                {ticket.section ? ` · ${ticket.section}` : ""}
+              </span>
+              <span>
+                Kategori: <strong>{ticket.category}</strong>
+              </span>
+              <span>
+                Input: <strong>{ticket.createdAt}</strong>
+              </span>
+              <span>
+                PIC Engineering:{" "}
+                <strong>{ticket.assignedPic || "Belum ditentukan"}</strong>
+              </span>
+            </div>
+
+            {ticket.engineeringNotes && (
+              <p className="text-xs text-slate-600 bg-slate-100/80 rounded-lg px-3 py-1.5">
+                <strong>Catatan Engineering:</strong> {ticket.engineeringNotes}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end justify-between gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+            {(session.role === "admin" ||
+              settings.allowUserPrintForm !== false) && (
+              <button
+                type="button"
+                onClick={() => setPreviewTicket(ticket)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl ${activeTheme.accentBtn} text-white text-xs font-semibold transition cursor-pointer`}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Preview / PDF / Print
+              </button>
+            )}
+
+            {canUserEditOrWithdraw && (
+              <div className="grid grid-cols-2 gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={() => openEditUserTicket(ticket)}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit / Revisi
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => handleWithdrawUserTicket(ticket)}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  Tarik Ulang
+                </button>
+              </div>
+            )}
+
+            {session.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => openManageModal(ticket)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-900 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Kelola &amp; Isi Form Penerima
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 w-full">
+              <button
+                type="button"
+                onClick={() =>
+                  openWhatsAppNotification(
+                    buildNotificationText(ticket, "MANUAL_LOG", settings),
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                WA
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openEmailNotification(
+                    ticket,
+                    buildNotificationText(ticket, "MANUAL_LOG", settings),
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-semibold transition cursor-pointer"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                Email
+              </button>
+            </div>
+          </div>
+        </div>
+      </CalmCard>
+    );
+  };
+
   const renderFooter = () => (
     <footer className="relative z-10 mt-10 border-t border-white/15 bg-slate-950/90 backdrop-blur-lg text-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-3 text-xs">
@@ -1515,8 +1796,7 @@ export default function App() {
     );
   }
 
-  const cardPadClass =
-    settings.cardDensity === "compact" ? "p-3.5 sm:p-4" : "p-4 sm:p-5";
+  const baseTabTickets = activeTab === "queue" ? activeQueue : completedTickets;
 
   return (
     <div
@@ -1886,6 +2166,7 @@ export default function App() {
             </div>
           )}
 
+          {/* Panel Filter, Tab Departemen & Mode Tampilan */}
           <div className="bg-white/92 backdrop-blur-xl rounded-2xl border border-white/75 p-3.5 sm:p-4 space-y-3.5 shadow-md">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200/70 pb-3">
               <div className="grid grid-cols-2 sm:flex items-center gap-2">
@@ -1913,14 +2194,114 @@ export default function App() {
                 </button>
               </div>
 
-              {settings.showWorkflowHint !== false && (
-                <p className="text-[11px] sm:text-xs text-slate-600">
-                  User bisa <strong>Edit / Revisi</strong> atau{" "}
-                  <strong>Tarik Ulang</strong> form kapan saja bila ada
-                  kesalahan.
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGroupByDept((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    groupByDept
+                      ? "bg-sky-900 text-white border-sky-900"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  {groupByDept ? (
+                    <>
+                      <FolderKanban className="w-3.5 h-3.5" />
+                      Mode: Per Departemen
+                    </>
+                  ) : (
+                    <>
+                      <ListFilter className="w-3.5 h-3.5" />
+                      Mode: Daftar Rata
+                    </>
+                  )}
+                </button>
+
+                {groupByDept && groupedTickets.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setAllDeptsCollapsed(false)}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                    >
+                      Buka Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAllDeptsCollapsed(true)}
+                      className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                    >
+                      Lipat Semua
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
+
+            {/* Tab Departemen Cepat (Tidak Tercampur) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterDept("ALL");
+                  setGroupByDept(true);
+                }}
+                className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  filterDept === "ALL"
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                Semua Dept ({baseTabTickets.length})
+              </button>
+
+              {deptTabs.map((dept) => {
+                const count = deptCounts[dept] || 0;
+                const isActive = filterDept.toUpperCase() === dept;
+                const isMine =
+                  session?.role === "user" &&
+                  session.department?.toUpperCase() === dept;
+                return (
+                  <button
+                    key={dept}
+                    type="button"
+                    onClick={() => setFilterDept(dept)}
+                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      isActive
+                        ? "bg-teal-700 text-white border-teal-700 shadow-xs"
+                        : isMine
+                          ? "bg-teal-50 text-teal-900 border-teal-300 hover:bg-teal-100"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span>{dept}</span>
+                    {isMine && !isActive && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-200/80 text-teal-950 font-bold">
+                        Anda
+                      </span>
+                    )}
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                        isActive
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {settings.showWorkflowHint !== false && (
+              <p className="text-[11px] sm:text-xs text-slate-600">
+                User bisa <strong>Edit / Revisi</strong> atau{" "}
+                <strong>Tarik Ulang</strong> form kapan saja bila ada kesalahan.
+                Klik tab departemen di atas untuk fokus memantau request divisi
+                masing-masing.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="relative">
@@ -1940,11 +2321,11 @@ export default function App() {
                 className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
                 <option value="ALL">
-                  Semua Departemen ({settings.departments.length})
+                  Semua Departemen ({deptTabs.length})
                 </option>
-                {settings.departments.map((dept) => (
+                {deptTabs.map((dept) => (
                   <option key={dept} value={dept}>
-                    {dept}
+                    {dept} ({deptCounts[dept] || 0})
                   </option>
                 ))}
               </select>
@@ -1981,242 +2362,120 @@ export default function App() {
           ) : filteredTickets.length === 0 ? (
             <div className="bg-white/92 backdrop-blur-xl rounded-2xl border border-white/75 p-8 sm:p-10 text-center space-y-3 shadow-md">
               <p className="text-sm font-medium text-slate-700">
-                Belum ada antrian Work Order atau tidak ada data yang sesuai
-                filter.
+                Belum ada request Work Order untuk filter{" "}
+                {filterDept !== "ALL" ? (
+                  <strong className="text-teal-800">{filterDept}</strong>
+                ) : (
+                  "saat ini"
+                )}
+                .
               </p>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl ${activeTheme.accentBtn} text-white text-xs sm:text-sm font-semibold transition cursor-pointer`}
-              >
-                <Plus className="w-4 h-4" />
-                Buat Surat Permintaan Pekerjaan
-              </button>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                {filterDept !== "ALL" && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterDept("ALL")}
+                    className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    Lihat Semua Departemen
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl ${activeTheme.accentBtn} text-white text-xs sm:text-sm font-semibold transition cursor-pointer`}
+                >
+                  <Plus className="w-4 h-4" />
+                  Buat Surat Permintaan Pekerjaan
+                </button>
+              </div>
+            </div>
+          ) : groupByDept && filterDept === "ALL" ? (
+            <div className="space-y-5">
+              {groupedTickets.map(([dept, deptTickets]) => {
+                const isCollapsed = Boolean(collapsedDepts[dept]);
+                const inProgCount = deptTickets.filter(
+                  (t) => t.status === "In Progress",
+                ).length;
+                const waitingCount = deptTickets.filter(
+                  (t) => t.status === "Waiting List",
+                ).length;
+                const urgentCount = deptTickets.filter(
+                  (t) => t.priority === "P1" || t.priority === "P2",
+                ).length;
+
+                return (
+                  <section
+                    key={dept}
+                    className="rounded-2xl border border-white/25 bg-slate-950/35 backdrop-blur-md p-3 sm:p-4 space-y-3 shadow-lg"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white/95 rounded-xl px-4 py-3 border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => toggleDeptCollapse(dept)}
+                        className="flex items-center gap-3 text-left cursor-pointer"
+                      >
+                        <div className="w-9 h-9 rounded-xl bg-teal-900 text-white flex items-center justify-center shrink-0">
+                          <Building2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                              {dept}
+                            </h2>
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-900">
+                              {deptTickets.length} Request
+                            </span>
+                            {urgentCount > 0 && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+                                {urgentCount} P1/P2
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Waiting: {waitingCount} · In Progress: {inProgCount}
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterDept(dept);
+                            setGroupByDept(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
+                        >
+                          Fokus Dept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleDeptCollapse(dept)}
+                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          title={isCollapsed ? "Buka grup" : "Lipat grup"}
+                        >
+                          {isCollapsed ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronUp className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {!isCollapsed && (
+                      <div className="space-y-3">
+                        {deptTickets.map((ticket) => renderTicketCard(ticket))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <div className="space-y-3.5">
-              {filteredTickets.map((ticket) => {
-                const pMeta = PRIORITY_META[ticket.priority] || PRIORITY_META.P3;
-                const sMeta =
-                  STATUS_META[ticket.status] || STATUS_META["Waiting List"];
-                const StatusIcon = sMeta.icon;
-                const queuePos = queuePositionMap[ticket.id];
-                const headChain = [
-                  ticket.reqSupervisor && `SPV: ${ticket.reqSupervisor}`,
-                  ticket.reqChief && `Chief: ${ticket.reqChief}`,
-                  ticket.reqManager && `Mgr: ${ticket.reqManager}`,
-                  ticket.reqGm && `GM: ${ticket.reqGm}`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-
-                const canUserEditOrWithdraw =
-                  session.role === "user" && ticket.status !== "Done";
-
-                return (
-                  <CalmCard
-                    key={ticket.id}
-                    motionMode={motionMode}
-                    className={`bg-white/94 backdrop-blur-xl rounded-2xl border border-white/80 ${cardPadClass} shadow-md`}
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                      <div className="space-y-2.5 flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                          {activeTab === "queue" && queuePos && (
-                            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-teal-900 text-white text-xs font-bold">
-                              Antrian #{queuePos}
-                            </span>
-                          )}
-                          <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-lg">
-                            {ticket.id}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">
-                            <Building2 className="w-3.5 h-3.5" />
-                            {ticket.department}
-                          </span>
-                          <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
-                            {ticket.jobType || "Repair"}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${pMeta.badge}`}
-                          >
-                            <span
-                              className={`w-2 h-2 rounded-full ${pMeta.dot}`}
-                            />
-                            {pMeta.short}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${sMeta.badge}`}
-                          >
-                            <StatusIcon className="w-3.5 h-3.5" />
-                            {ticket.status}
-                          </span>
-                        </div>
-
-                        <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                          {ticket.description}
-                        </p>
-
-                        {ticket.photoDataUrl && (
-                          <div className="pt-1">
-                            <img
-                              src={ticket.photoDataUrl}
-                              alt="Foto Masalah / Permintaan"
-                              className="h-24 w-auto max-w-xs object-cover rounded-xl border border-slate-200"
-                            />
-                          </div>
-                        )}
-
-                        <div className="bg-teal-50/60 border border-teal-200/70 rounded-xl p-3 text-xs text-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <FileCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
-                            <span>
-                              <strong>Form IATF:</strong> {settings.docNumber}
-                            </span>
-                          </div>
-                          <div>
-                            <strong>Divisi Head:</strong>{" "}
-                            {headChain || "TTD Manual Pada Form Cetak"}
-                          </div>
-                          <div>
-                            <strong>Berkas Fisik:</strong>{" "}
-                            {ticket.handoverStatus}
-                          </div>
-                        </div>
-
-                        {ticket.approvedByManagement && (
-                          <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-950 flex flex-wrap items-center gap-2">
-                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                            <span>
-                              <strong>Disetujui Management:</strong>{" "}
-                              {ticket.approvedByManagement}
-                              {ticket.escalationReason
-                                ? ` — Alasan: ${ticket.escalationReason}`
-                                : ""}
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
-                          <span>
-                            Yang Meminta: <strong>{ticket.requesterName}</strong>
-                            {ticket.requesterNip
-                              ? ` (${ticket.requesterNip})`
-                              : ""}
-                          </span>
-                          <span>
-                            Departemen: <strong>{ticket.department}</strong>
-                            {ticket.section ? ` · ${ticket.section}` : ""}
-                          </span>
-                          <span>
-                            Kategori: <strong>{ticket.category}</strong>
-                          </span>
-                          <span>
-                            Input: <strong>{ticket.createdAt}</strong>
-                          </span>
-                          <span>
-                            PIC Engineering:{" "}
-                            <strong>
-                              {ticket.assignedPic || "Belum ditentukan"}
-                            </strong>
-                          </span>
-                        </div>
-
-                        {ticket.engineeringNotes && (
-                          <p className="text-xs text-slate-600 bg-slate-100/80 rounded-lg px-3 py-1.5">
-                            <strong>Catatan Engineering:</strong>{" "}
-                            {ticket.engineeringNotes}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end justify-between gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-                        {(session.role === "admin" ||
-                          settings.allowUserPrintForm !== false) && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewTicket(ticket)}
-                            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl ${activeTheme.accentBtn} text-white text-xs font-semibold transition cursor-pointer`}
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            Preview / PDF / Print
-                          </button>
-                        )}
-
-                        {canUserEditOrWithdraw && (
-                          <div className="grid grid-cols-2 gap-2 w-full">
-                            <button
-                              type="button"
-                              onClick={() => openEditUserTicket(ticket)}
-                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold transition cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              Edit / Revisi
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSubmitting}
-                              onClick={() => handleWithdrawUserTicket(ticket)}
-                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-semibold transition cursor-pointer"
-                            >
-                              <Undo2 className="w-3.5 h-3.5" />
-                              Tarik Ulang
-                            </button>
-                          </div>
-                        )}
-
-                        {session.role === "admin" && (
-                          <button
-                            type="button"
-                            onClick={() => openManageModal(ticket)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-900 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
-                          >
-                            <SlidersHorizontal className="w-3.5 h-3.5" />
-                            Kelola &amp; Isi Form Penerima
-                          </button>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2 w-full">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openWhatsAppNotification(
-                                buildNotificationText(
-                                  ticket,
-                                  "MANUAL_LOG",
-                                  settings,
-                                ),
-                              )
-                            }
-                            className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            WA
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openEmailNotification(
-                                ticket,
-                                buildNotificationText(
-                                  ticket,
-                                  "MANUAL_LOG",
-                                  settings,
-                                ),
-                              )
-                            }
-                            className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-semibold transition cursor-pointer"
-                          >
-                            <Mail className="w-3.5 h-3.5" />
-                            Email
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </CalmCard>
-                );
-              })}
+              {filteredTickets.map((ticket) => renderTicketCard(ticket))}
             </div>
           )}
         </main>
