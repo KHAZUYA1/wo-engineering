@@ -56,18 +56,52 @@ import {
   ListFilter,
 } from "lucide-react";
 
-const DEFAULT_DEPARTMENTS = [
-  "PRODUKSI",
+const ALLOWED_DEPARTMENTS = [
+  "Engineering",
+  "HRDGA",
   "QA",
   "QC",
-  "DEVELOPMENT",
-  "CUTTING",
-  "FINISHING",
-  "PO",
-  "ACCOUNTING",
-  "HRD",
   "PPIC",
+  "Acounting",
+  "Procurement",
+  "Development",
+  "HSE",
+  "Produksi",
+  "Cutting",
+  "Finishing",
+  "Mekanik",
 ];
+
+const DEFAULT_DEPARTMENTS = [...ALLOWED_DEPARTMENTS];
+
+const DEPT_ALIAS_MAP = {
+  engineering: "Engineering",
+  hrdga: "HRDGA",
+  hrd: "HRDGA",
+  "hrd/ga": "HRDGA",
+  qa: "QA",
+  qc: "QC",
+  ppic: "PPIC",
+  acounting: "Acounting",
+  accounting: "Acounting",
+  procurement: "Procurement",
+  po: "Procurement",
+  development: "Development",
+  hse: "HSE",
+  produksi: "Produksi",
+  cutting: "Cutting",
+  finishing: "Finishing",
+  mekanik: "Mekanik",
+};
+
+function normalizeDeptName(rawDept) {
+  const key = String(rawDept || "")
+    .trim()
+    .toLowerCase();
+  if (DEPT_ALIAS_MAP[key]) return DEPT_ALIAS_MAP[key];
+  const exact = ALLOWED_DEPARTMENTS.find((d) => d.toLowerCase() === key);
+  return exact || "Engineering";
+}
 
 const DEFAULT_CATEGORIES = [
   "Mechanical",
@@ -96,6 +130,7 @@ const DEFAULT_SETTINGS = {
   adminPin: "Ypdf091001",
   targetWhatsapp: "6282270189045",
   targetEmail: "yuda@pgcm.co.kr",
+  googleSheetWebhookUrl: "",
   notifFooterNote: "",
   ticketPrefix: "WO",
   theme: "slate",
@@ -433,6 +468,7 @@ function FuturisticBackdrop({
 
 function buildNotificationText(ticket, eventType = "NEW_WO", currentSettings) {
   const docNumber = currentSettings?.docNumber || "FM-IT-SOP-01-01";
+  const deptName = normalizeDeptName(ticket.department);
   const headerMap = {
     NEW_WO: "WORK ORDER BARU MASUK (WAITING LIST)",
     ESCALATION: "ESKALASI PRIORITAS WORK ORDER (APPROVAL MANAGEMENT)",
@@ -443,7 +479,7 @@ function buildNotificationText(ticket, eventType = "NEW_WO", currentSettings) {
   const lines = [
     `*${headerMap[eventType] || "INFO WORK ORDER"}*`,
     `No. Form: *${ticket.id}* (${docNumber})`,
-    `Departemen: *${ticket.department}* | Section: ${ticket.section || "-"}`,
+    `Departemen: *${deptName}* | Section: ${ticket.section || "-"}`,
     `Pemohon: *${ticket.requesterName}* (NIP: ${ticket.requesterNip || "-"})`,
     `Jenis Pekerjaan: *${ticket.jobType || "Repair"}*`,
     `Judul / Keterangan: ${ticket.title}`,
@@ -468,6 +504,7 @@ export default function App() {
   const [isLoadingDb, setIsLoadingDb] = useState(true);
   const [dbError, setDbError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSyncingSheet, setIsSyncingSheet] = useState(false);
 
   const [loginPhotoOnly, setLoginPhotoOnly] = useState(false);
 
@@ -483,7 +520,7 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [loginRole, setLoginRole] = useState("user");
   const [loginName, setLoginName] = useState("");
-  const [loginDept, setLoginDept] = useState("PRODUKSI");
+  const [loginDept, setLoginDept] = useState("Produksi");
   const [loginPin, setLoginPin] = useState("");
   const [loginError, setLoginError] = useState("");
 
@@ -493,7 +530,6 @@ export default function App() {
   const [filterPriority, setFilterPriority] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
 
-  // Pengelompokan per departemen
   const [groupByDept, setGroupByDept] = useState(true);
   const [collapsedDepts, setCollapsedDepts] = useState({});
 
@@ -555,6 +591,7 @@ export default function App() {
     if (session?.role !== "admin") return;
     const updated = {
       ...settings,
+      departments: ALLOWED_DEPARTMENTS,
       videoChannelTitle:
         videoTitleDraft.trim() || DEFAULT_SETTINGS.videoChannelTitle,
       videoChannelDesc:
@@ -568,7 +605,12 @@ export default function App() {
     const settingsRef = doc(db, "settings", "wo_config");
     const unsubSettings = onSnapshot(settingsRef, (docSnap) => {
       if (docSnap.exists()) {
-        setSettings((prev) => ({ ...prev, ...docSnap.data() }));
+        const data = docSnap.data();
+        setSettings((prev) => ({
+          ...prev,
+          ...data,
+          departments: ALLOWED_DEPARTMENTS,
+        }));
       }
     });
     return () => unsubSettings();
@@ -579,10 +621,14 @@ export default function App() {
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        const list = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        }));
+        const list = snapshot.docs.map((docSnap) => {
+          const raw = docSnap.data();
+          return {
+            id: docSnap.id,
+            ...raw,
+            department: normalizeDeptName(raw.department),
+          };
+        });
         list.sort((a, b) =>
           (b.createdAt || "").localeCompare(a.createdAt || ""),
         );
@@ -604,21 +650,29 @@ export default function App() {
 
   const handleSaveSettings = async (newSettings) => {
     if (session?.role !== "admin") return;
-    await setDoc(doc(db, "settings", "wo_config"), newSettings, { merge: true });
-    setSettings(newSettings);
+    const normalizedSettings = {
+      ...newSettings,
+      departments: ALLOWED_DEPARTMENTS,
+    };
+    await setDoc(doc(db, "settings", "wo_config"), normalizedSettings, {
+      merge: true,
+    });
+    setSettings(normalizedSettings);
 
     try {
       localStorage.setItem(
         "wo-engineering_ad_announcement_v1",
         JSON.stringify({
           bannerText:
-            newSettings.announcementText ||
+            normalizedSettings.announcementText ||
             "INFO & PENGUMUMAN TERBARU — Update penting & panduan internal PT Sino Indah Jaya, klik di sini untuk melihat!",
           title:
-            newSettings.videoChannelTitle || DEFAULT_SETTINGS.videoChannelTitle,
+            normalizedSettings.videoChannelTitle ||
+            DEFAULT_SETTINGS.videoChannelTitle,
           subtitle:
-            newSettings.videoChannelDesc || DEFAULT_SETTINGS.videoChannelDesc,
-          videoUrl: newSettings.videoChannelUrl || "",
+            normalizedSettings.videoChannelDesc ||
+            DEFAULT_SETTINGS.videoChannelDesc,
+          videoUrl: normalizedSettings.videoChannelUrl || "",
           updatedAt: new Date().toLocaleString("id-ID"),
         }),
       );
@@ -639,13 +693,15 @@ export default function App() {
         ),
         {
           bannerText:
-            newSettings.announcementText ||
+            normalizedSettings.announcementText ||
             "INFO & PENGUMUMAN TERBARU — Update penting & panduan internal PT Sino Indah Jaya, klik di sini untuk melihat!",
           title:
-            newSettings.videoChannelTitle || DEFAULT_SETTINGS.videoChannelTitle,
+            normalizedSettings.videoChannelTitle ||
+            DEFAULT_SETTINGS.videoChannelTitle,
           subtitle:
-            newSettings.videoChannelDesc || DEFAULT_SETTINGS.videoChannelDesc,
-          videoUrl: newSettings.videoChannelUrl || "",
+            normalizedSettings.videoChannelDesc ||
+            DEFAULT_SETTINGS.videoChannelDesc,
+          videoUrl: normalizedSettings.videoChannelUrl || "",
           updatedAt: new Date().toLocaleString("id-ID"),
         },
         { merge: true },
@@ -709,7 +765,7 @@ export default function App() {
 
   const openEmailNotification = (ticket, text) => {
     const email = settings.targetEmail || "yuda@pgcm.co.kr";
-    const subject = `[WO Engineering] ${ticket.id} - ${ticket.department} (${ticket.priority} | ${ticket.status})`;
+    const subject = `[WO Engineering] ${ticket.id} - ${normalizeDeptName(ticket.department)} (${ticket.priority} | ${ticket.status})`;
     const mailto = `mailto:${email}?subject=${encodeURIComponent(
       subject,
     )}&body=${encodeURIComponent(text)}`;
@@ -735,17 +791,18 @@ export default function App() {
       setSession({
         role: "admin",
         name: loginName.trim(),
-        department: "ENGINEERING",
+        department: "Engineering",
       });
       setFilterDept("ALL");
       setGroupByDept(true);
     } else {
+      const cleanDept = normalizeDeptName(loginDept);
       setSession({
         role: "user",
         name: loginName.trim(),
-        department: loginDept,
+        department: cleanDept,
       });
-      setFilterDept(loginDept);
+      setFilterDept(cleanDept);
       setGroupByDept(false);
     }
   };
@@ -782,38 +839,32 @@ export default function App() {
     [tickets],
   );
 
-  // Hitung jumlah request per departemen berdasarkan tab aktif (Waiting List / Selesai)
   const deptCounts = useMemo(() => {
     const base = activeTab === "queue" ? activeQueue : completedTickets;
     const map = {};
+    ALLOWED_DEPARTMENTS.forEach((d) => {
+      map[d] = 0;
+    });
     base.forEach((t) => {
-      const dept = (t.department || "LAINNYA").toUpperCase();
+      const dept = normalizeDeptName(t.department);
       map[dept] = (map[dept] || 0) + 1;
     });
     return map;
   }, [activeTab, activeQueue, completedTickets]);
 
   const deptTabs = useMemo(() => {
-    const configured = (settings.departments || DEFAULT_DEPARTMENTS).map((d) =>
-      d.toUpperCase(),
-    );
-    const fromTickets = Object.keys(deptCounts);
-    const merged = Array.from(new Set([...configured, ...fromTickets]));
     if (session?.role === "user" && session.department) {
-      const userDept = session.department.toUpperCase();
-      return [
-        userDept,
-        ...merged.filter((d) => d !== userDept),
-      ];
+      const mine = normalizeDeptName(session.department);
+      return [mine, ...ALLOWED_DEPARTMENTS.filter((d) => d !== mine)];
     }
-    return merged;
-  }, [settings.departments, deptCounts, session]);
+    return ALLOWED_DEPARTMENTS;
+  }, [session]);
 
   const filteredTickets = useMemo(() => {
     const base = activeTab === "queue" ? activeQueue : completedTickets;
     return base.filter((t) => {
-      const dept = (t.department || "LAINNYA").toUpperCase();
-      if (filterDept !== "ALL" && dept !== filterDept.toUpperCase())
+      const dept = normalizeDeptName(t.department);
+      if (filterDept !== "ALL" && dept !== normalizeDeptName(filterDept))
         return false;
       if (filterPriority !== "ALL" && t.priority !== filterPriority)
         return false;
@@ -825,7 +876,7 @@ export default function App() {
           t.requesterNip,
           t.section,
           t.jobType,
-          t.department,
+          dept,
           t.requesterName,
           t.title,
           t.description,
@@ -852,17 +903,19 @@ export default function App() {
   const groupedTickets = useMemo(() => {
     const groups = {};
     filteredTickets.forEach((ticket) => {
-      const dept = (ticket.department || "LAINNYA").toUpperCase();
+      const dept = normalizeDeptName(ticket.department);
       if (!groups[dept]) groups[dept] = [];
       groups[dept].push(ticket);
     });
     return Object.entries(groups).sort(([a], [b]) => {
       if (session?.role === "user") {
-        const mine = session.department.toUpperCase();
+        const mine = normalizeDeptName(session.department);
         if (a === mine) return -1;
         if (b === mine) return 1;
       }
-      return a.localeCompare(b);
+      const idxA = ALLOWED_DEPARTMENTS.indexOf(a);
+      const idxB = ALLOWED_DEPARTMENTS.indexOf(b);
+      return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
     });
   }, [filteredTickets, session]);
 
@@ -885,8 +938,8 @@ export default function App() {
     setEditingTicket({
       department:
         session?.role === "user"
-          ? session.department
-          : settings.departments[0] || "PRODUKSI",
+          ? normalizeDeptName(session.department)
+          : "Produksi",
       requesterName: session?.role === "user" ? session.name : "",
       requesterNip: "",
       section: "",
@@ -935,9 +988,10 @@ export default function App() {
       const summaryTitle =
         cleanDesc.length > 75 ? `${cleanDesc.slice(0, 75)}...` : cleanDesc;
       const isExistingTicket = Boolean(editingTicket?.id);
+      const cleanDept = normalizeDeptName(payload.department || "Produksi");
 
       const sharedFormFields = {
-        department: payload.department || "PRODUKSI",
+        department: cleanDept,
         requesterName: payload.requesterName.trim(),
         requesterNip: (payload.requesterNip || "").trim(),
         section: (payload.section || payload.lineLocation || "").trim(),
@@ -1244,7 +1298,7 @@ export default function App() {
       "No. Dokumen IATF": settings.docNumber,
       "Tanggal Input": t.createdAt,
       "Tanggal Selesai": t.completedAt || "-",
-      Departemen: t.department,
+      Departemen: normalizeDeptName(t.department),
       Section: t.section || "-",
       "Yang Meminta": t.requesterName,
       NIP: t.requesterNip || "-",
@@ -1291,6 +1345,71 @@ export default function App() {
     XLSX.writeFile(wb, `Riwayat_Work_Order_Engineering_${today}.xlsx`);
   };
 
+  const handleSyncToGoogleSheet = async () => {
+    const webhookUrl =
+      settings.googleSheetWebhookUrl ||
+      window.prompt(
+        "Tempel URL Web App Google Apps Script (berakhiran /exec):",
+        localStorage.getItem("wo_gsheet_webhook_url") || "",
+      );
+
+    if (!webhookUrl || !webhookUrl.trim()) return;
+    const cleanUrl = webhookUrl.trim();
+    localStorage.setItem("wo_gsheet_webhook_url", cleanUrl);
+
+    setIsSyncingSheet(true);
+    try {
+      const sourceList =
+        activeTab === "history" ? completedTickets : tickets;
+
+      const rows = sourceList.map((t, idx) => [
+        idx + 1,
+        t.id || "",
+        settings.docNumber || "FM-IT-SOP-01-01",
+        t.createdAt || "",
+        t.completedAt || "-",
+        normalizeDeptName(t.department),
+        t.section || "-",
+        t.requesterName || "",
+        t.requesterNip || "-",
+        t.jobType || "Repair",
+        t.category || "",
+        t.lineLocation || "-",
+        t.description || "",
+        PRIORITY_META[t.priority]?.label || t.priority || "P3",
+        t.approvedByManagement || "-",
+        t.status || "",
+        t.executorType || "Team Engineer",
+        t.assignedPic || "-",
+        t.engineeringNotes || "-",
+      ]);
+
+      await fetch(cleanUrl, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sheetName:
+            activeTab === "history" ? "History Selesai" : "Semua Data WO",
+          rows,
+        }),
+      });
+
+      alert(
+        `Berhasil mengirim ${rows.length} baris ke Google Sheets (${
+          activeTab === "history" ? "History Selesai" : "Semua Data WO"
+        }).`,
+      );
+    } catch (err) {
+      console.error("Gagal kirim ke Google Sheets:", err);
+      alert(
+        "Gagal mengirim ke Google Sheets. Periksa URL Web App dan koneksi internet.",
+      );
+    } finally {
+      setIsSyncingSheet(false);
+    }
+  };
+
   const executeResetFromZero = async () => {
     setIsSubmitting(true);
     try {
@@ -1317,6 +1436,7 @@ export default function App() {
   const embedVideo = getEmbeddableVideoInfo(activeVideoSource);
 
   const renderTicketCard = (ticket) => {
+    const deptName = normalizeDeptName(ticket.department);
     const pMeta = PRIORITY_META[ticket.priority] || PRIORITY_META.P3;
     const sMeta = STATUS_META[ticket.status] || STATUS_META["Waiting List"];
     const StatusIcon = sMeta.icon;
@@ -1354,7 +1474,7 @@ export default function App() {
               </span>
               <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">
                 <Building2 className="w-3.5 h-3.5" />
-                {ticket.department}
+                {deptName}
               </span>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
                 {ticket.jobType || "Repair"}
@@ -1422,7 +1542,7 @@ export default function App() {
                 {ticket.requesterNip ? ` (${ticket.requesterNip})` : ""}
               </span>
               <span>
-                Departemen: <strong>{ticket.department}</strong>
+                Departemen: <strong>{deptName}</strong>
                 {ticket.section ? ` · ${ticket.section}` : ""}
               </span>
               <span>
@@ -1736,14 +1856,14 @@ export default function App() {
                     {loginRole === "user" ? (
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">
-                          Departemen ({settings.departments.length} Departemen)
+                          Departemen ({ALLOWED_DEPARTMENTS.length} Departemen)
                         </label>
                         <select
                           value={loginDept}
                           onChange={(e) => setLoginDept(e.target.value)}
                           className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                         >
-                          {settings.departments.map((dept) => (
+                          {ALLOWED_DEPARTMENTS.map((dept) => (
                             <option key={dept} value={dept}>
                               {dept}
                             </option>
@@ -1840,7 +1960,7 @@ export default function App() {
                   >
                     {session.role === "admin"
                       ? `ADMIN · ${session.name}`
-                      : `${session.department} · ${session.name}`}
+                      : `${normalizeDeptName(session.department)} · ${session.name}`}
                   </span>
                   {settings.showLiveIndicator !== false && (
                     <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
@@ -1872,6 +1992,16 @@ export default function App() {
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 Excel (.xlsx)
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSyncToGoogleSheet}
+                disabled={isSyncingSheet}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600/90 hover:bg-teal-500 disabled:opacity-60 text-white text-xs font-semibold transition cursor-pointer shadow-sm"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                {isSyncingSheet ? "Mengirim..." : "Google Sheet"}
               </button>
 
               {session.role === "admin" && (
@@ -2238,7 +2368,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Tab Departemen Cepat (Tidak Tercampur) */}
+            {/* Tab Departemen Cepat (13 Dept Resmi) */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               <button
                 type="button"
@@ -2257,10 +2387,10 @@ export default function App() {
 
               {deptTabs.map((dept) => {
                 const count = deptCounts[dept] || 0;
-                const isActive = filterDept.toUpperCase() === dept;
+                const isActive = filterDept === dept;
                 const isMine =
                   session?.role === "user" &&
-                  session.department?.toUpperCase() === dept;
+                  normalizeDeptName(session.department) === dept;
                 return (
                   <button
                     key={dept}
@@ -2321,9 +2451,9 @@ export default function App() {
                 className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
                 <option value="ALL">
-                  Semua Departemen ({deptTabs.length})
+                  Semua Departemen ({ALLOWED_DEPARTMENTS.length})
                 </option>
-                {deptTabs.map((dept) => (
+                {ALLOWED_DEPARTMENTS.map((dept) => (
                   <option key={dept} value={dept}>
                     {dept} ({deptCounts[dept] || 0})
                   </option>
@@ -2536,7 +2666,8 @@ export default function App() {
                   Kelola WO &amp; Isi Form Penerima — {manageTicket.id}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {manageTicket.department} · {manageTicket.requesterName}
+                  {normalizeDeptName(manageTicket.department)} ·{" "}
+                  {manageTicket.requesterName}
                 </p>
               </div>
               <button
@@ -3155,7 +3286,7 @@ export default function App() {
       {isSettingsOpen && session.role === "admin" && (
         <SettingsModal
           settings={settings}
-          defaultDepartments={DEFAULT_DEPARTMENTS}
+          defaultDepartments={ALLOWED_DEPARTMENTS}
           defaultCategories={DEFAULT_CATEGORIES}
           onSave={handleSaveSettings}
           onClose={() => setIsSettingsOpen(false)}
