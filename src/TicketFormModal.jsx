@@ -60,18 +60,50 @@ function estimateDataUrlSizeKb(dataUrl) {
   return Math.max(1, Math.round(bytes / 1024));
 }
 
-const DEFAULT_DEPARTMENTS = [
-  "PRODUKSI",
+const ALLOWED_DEPARTMENTS = [
+  "Engineering",
+  "HRDGA",
   "QA",
   "QC",
-  "DEVELOPMENT",
-  "CUTTING",
-  "FINISHING",
-  "PO",
-  "ACCOUNTING",
-  "HRD",
   "PPIC",
+  "Acounting",
+  "Procurement",
+  "Development",
+  "HSE",
+  "Produksi",
+  "Cutting",
+  "Finishing",
+  "Mekanik",
 ];
+
+const DEPT_ALIAS_MAP = {
+  engineering: "Engineering",
+  hrdga: "HRDGA",
+  hrd: "HRDGA",
+  "hrd/ga": "HRDGA",
+  qa: "QA",
+  qc: "QC",
+  ppic: "PPIC",
+  acounting: "Acounting",
+  accounting: "Acounting",
+  procurement: "Procurement",
+  po: "Procurement",
+  development: "Development",
+  hse: "HSE",
+  produksi: "Produksi",
+  cutting: "Cutting",
+  finishing: "Finishing",
+  mekanik: "Mekanik",
+};
+
+function normalizeDeptName(rawDept) {
+  const key = String(rawDept || "")
+    .trim()
+    .toLowerCase();
+  if (DEPT_ALIAS_MAP[key]) return DEPT_ALIAS_MAP[key];
+  const exact = ALLOWED_DEPARTMENTS.find((d) => d.toLowerCase() === key);
+  return exact || "Engineering";
+}
 
 const DEFAULT_CATEGORIES = [
   "Mechanical",
@@ -106,7 +138,7 @@ const emptyForm = {
   // 1. Identitas Pemohon & Request
   requesterName: "",
   requesterNip: "",
-  department: "PRODUKSI",
+  department: "Produksi",
   section: "",
   lineLocation: "",
   requestDate: "",
@@ -150,26 +182,20 @@ export default function TicketFormModal({
   onSave,
   onClose,
 }) {
-  const departments =
-    Array.isArray(settings?.departments) && settings.departments.length > 0
-      ? settings.departments
-      : DEFAULT_DEPARTMENTS;
+  const departments = ALLOWED_DEPARTMENTS;
 
   const categories =
     Array.isArray(settings?.categories) && settings.categories.length > 0
       ? settings.categories
       : DEFAULT_CATEGORIES;
 
-  const defaultEngSpv =
-    settings?.defaultEngSupervisor || "Erwin Setiawan";
-  const defaultEngChief =
-    settings?.defaultEngChief || "Yuda Pamungkas";
-  const defaultEngHrd =
-    settings?.defaultEngManagerHrd || "Widya Januar Kurniawan";
+  const defaultEngSpv = settings?.defaultEngSupervisor || "Erwin Setiawan";
+  const defaultEngChief = settings?.defaultEngChief || "Yuda Pamungkas";
+  const defaultEngHrd = settings?.defaultEngManagerHrd || "Widya Januar Kurniawan";
 
   const [formData, setFormData] = useState({
     ...emptyForm,
-    department: departments[0] || "PRODUKSI",
+    department: "Produksi",
     category: categories[0] || "Mechanical",
     requestDate: formatCurrentDateTime(),
     engSupervisor: defaultEngSpv,
@@ -183,7 +209,7 @@ export default function TicketFormModal({
       setFormData({
         ...emptyForm,
         ...initialTicket,
-        department: initialTicket.department || departments[0] || "PRODUKSI",
+        department: normalizeDeptName(initialTicket.department || "Produksi"),
         category: initialTicket.category || categories[0] || "Mechanical",
         requestDate: initialTicket.requestDate || formatCurrentDateTime(),
         engSupervisor: initialTicket.engSupervisor || defaultEngSpv,
@@ -199,7 +225,7 @@ export default function TicketFormModal({
     } else {
       setFormData({
         ...emptyForm,
-        department: departments[0] || "PRODUKSI",
+        department: "Produksi",
         category: categories[0] || "Mechanical",
         requestDate: formatCurrentDateTime(),
         engSupervisor: defaultEngSpv,
@@ -207,7 +233,7 @@ export default function TicketFormModal({
         engManagerHrd: defaultEngHrd,
       });
     }
-  }, [initialTicket, defaultEngSpv, defaultEngChief, defaultEngHrd]);
+  }, [initialTicket, defaultEngSpv, defaultEngChief, defaultEngHrd, categories]);
 
   const handleFieldChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -312,6 +338,7 @@ export default function TicketFormModal({
     if (isCompressing) return;
     onSave?.({
       ...formData,
+      department: normalizeDeptName(formData.department),
       signatures: initialTicket?.signatures,
       requestDate: formData.requestDate || formatCurrentDateTime(),
     });
@@ -403,23 +430,21 @@ export default function TicketFormModal({
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Departement / 부서
+                  Departement / 부서 (13 Dept Resmi)
                 </label>
-                <input
-                  type="text"
-                  list="wo-departments-list"
-                  value={formData.department}
+                <select
+                  value={normalizeDeptName(formData.department)}
                   onChange={(e) =>
                     handleFieldChange("department", e.target.value)
                   }
-                  placeholder="Pilih atau ketik departemen"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                />
-                <datalist id="wo-departments-list">
+                >
                   {departments.map((dept) => (
-                    <option key={dept} value={dept} />
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
                   ))}
-                </datalist>
+                </select>
               </div>
 
               <div>
@@ -540,9 +565,7 @@ export default function TicketFormModal({
                 <input
                   type="text"
                   value={formData.reqChief}
-                  onChange={(e) =>
-                    handleFieldChange("reqChief", e.target.value)
-                  }
+                  onChange={(e) => handleFieldChange("reqChief", e.target.value)}
                   placeholder="Nama Chief"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                 />
@@ -586,7 +609,9 @@ export default function TicketFormModal({
                 3. Departement yang mengerjakan / 작업 부서 & Penerima
               </div>
               <span className="text-[11px] text-sky-800">
-                President Director ({settings?.presidentDirectorName || "Mr. KANG BYOUNGHA"}) otomatis terisi
+                President Director (
+                {settings?.presidentDirectorName || "Mr. KANG BYOUNGHA"})
+                otomatis terisi
               </span>
             </div>
 
@@ -645,9 +670,7 @@ export default function TicketFormModal({
                 <input
                   type="text"
                   value={formData.engAdmin}
-                  onChange={(e) =>
-                    handleFieldChange("engAdmin", e.target.value)
-                  }
+                  onChange={(e) => handleFieldChange("engAdmin", e.target.value)}
                   placeholder="Nama Admin"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                 />
@@ -675,9 +698,7 @@ export default function TicketFormModal({
                 <input
                   type="text"
                   value={formData.engChief}
-                  onChange={(e) =>
-                    handleFieldChange("engChief", e.target.value)
-                  }
+                  onChange={(e) => handleFieldChange("engChief", e.target.value)}
                   placeholder="Nama Chief"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                 />
@@ -809,7 +830,8 @@ export default function TicketFormModal({
 
             {formData.manPowerLogs.length === 0 ? (
               <p className="text-[11px] text-slate-500">
-                Belum ada baris Man Power. Klik "Tambah Personil" jika ingin langsung mengisi.
+                Belum ada baris Man Power. Klik "Tambah Personil" jika
+                ingin langsung mengisi.
               </p>
             ) : (
               <div className="space-y-2">
@@ -913,7 +935,8 @@ export default function TicketFormModal({
 
             {formData.materialLogs.length === 0 ? (
               <p className="text-[11px] text-slate-500">
-                Belum ada baris Material. Klik "Tambah Material" jika ada pemakaian sparepart/material.
+                Belum ada baris Material. Klik "Tambah Material" jika
+                ada pemakaian sparepart/material.
               </p>
             ) : (
               <div className="space-y-2">
