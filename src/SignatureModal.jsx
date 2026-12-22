@@ -388,7 +388,9 @@ export default function SignatureModal({
     setSignerRole(initialApproval?.signerRole || slotLabel);
     setMode(initialApproval?.mode || "hybrid");
     const matchedStamp = DEPT_STAMPS.find(
-      (s) => s.id.toLowerCase() === String(initialApproval?.stampId || "").toLowerCase(),
+      (s) =>
+        s.id.toLowerCase() ===
+        String(initialApproval?.stampId || "").toLowerCase(),
     );
     setStampId(matchedStamp ? matchedStamp.id : "Engineering");
     setImageData(initialApproval?.imageData || "");
@@ -498,7 +500,8 @@ export default function SignatureModal({
     setSignerName(profile.name);
     setSignerRole(profile.role || slotLabel);
     const matchedStamp = DEPT_STAMPS.find(
-      (s) => s.id.toLowerCase() === String(profile.stampId || "").toLowerCase(),
+      (s) =>
+        s.id.toLowerCase() === String(profile.stampId || "").toLowerCase(),
     );
     setStampId(matchedStamp ? matchedStamp.id : "Engineering");
     setMode(profile.mode || "hybrid");
