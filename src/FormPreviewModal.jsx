@@ -814,19 +814,25 @@ export default function FormPreviewModal({
     }
 
     const colorCtx = document.createElement("canvas").getContext("2d");
-    const colorFnRegex =
-      /(?:oklab|oklch|color-mix|lab|lch)\(\s*[^()]*(?:\([^()]*\)[^()]*)*\)/gi;
+    const modernColorRegex =
+      /(?:color-mix\([^;{}]*\)|(?:oklab|oklch|lab|lch)\([^;{}]*\))/gi;
 
-    const replaceModernColors = (cssText, fallback = "rgb(0, 0, 0)") => {
+    const sanitizeCssColors = (cssText = "") => {
       if (typeof cssText !== "string") return cssText;
-      return cssText.replace(colorFnRegex, (match) => {
+      return cssText.replace(modernColorRegex, (match) => {
+        const lower = match.toLowerCase();
+        if (lower.includes("emerald")) return "#d1fae5";
+        if (lower.includes("slate")) return "#f1f5f9";
+        if (lower.includes("teal")) return "#0f766e";
+        if (lower.includes("rose")) return "#be123c";
+        if (lower.includes("amber")) return "#b45309";
         try {
-          colorCtx.fillStyle = fallback;
+          colorCtx.fillStyle = "#000000";
           colorCtx.fillStyle = match;
-          const res = colorCtx.fillStyle;
-          return colorFnRegex.test(res) ? fallback : res;
+          const out = colorCtx.fillStyle;
+          return modernColorRegex.test(out) ? "#000000" : out;
         } catch {
-          return fallback;
+          return "#000000";
         }
       });
     };
@@ -845,10 +851,7 @@ export default function FormPreviewModal({
 
         clonedDoc.querySelectorAll("style").forEach((styleTag) => {
           if (styleTag.textContent) {
-            styleTag.textContent = replaceModernColors(
-              styleTag.textContent,
-              "rgb(0, 0, 0)",
-            );
+            styleTag.textContent = sanitizeCssColors(styleTag.textContent);
           }
         });
 
@@ -864,26 +867,21 @@ export default function FormPreviewModal({
               );
               if (sheet && sheet.cssRules) {
                 const rulesText = Array.from(sheet.cssRules)
-                  .map((rule) =>
-                    replaceModernColors(rule.cssText, "rgb(0, 0, 0)"),
-                  )
+                  .map((rule) => sanitizeCssColors(rule.cssText))
                   .join("\n");
                 const cleanStyle = clonedDoc.createElement("style");
                 cleanStyle.textContent = rulesText;
                 linkTag.replaceWith(cleanStyle);
               }
             } catch {
-              // Abaikan stylesheet lintas origin
+              linkTag.remove();
             }
           });
 
-        clonedDoc.querySelectorAll("[style]").forEach((el) => {
+        clonedDoc.querySelectorAll("*").forEach((el) => {
           const rawStyle = el.getAttribute("style");
-          if (rawStyle) {
-            el.setAttribute(
-              "style",
-              replaceModernColors(rawStyle, "rgb(0, 0, 0)"),
-            );
+          if (rawStyle && modernColorRegex.test(rawStyle)) {
+            el.setAttribute("style", sanitizeCssColors(rawStyle));
           }
         });
 
@@ -1048,8 +1046,32 @@ export default function FormPreviewModal({
         setTimeout(cleanup, 1000);
       }
     } catch (err) {
-      console.error("Gagal menyiapkan print:", err);
-      alert(`Gagal menyiapkan print: ${err?.message || "Unknown error"}`);
+      console.error(
+        "Gagal menyiapkan snapshot print, fallback ke tab cetak HTML:",
+        err,
+      );
+      const printTab = window.open("", "_blank");
+      if (printTab && sheetEl) {
+        const clonedHtml = sheetEl.outerHTML;
+        printTab.document.open();
+        printTab.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Work Order ${ticket.id || ""}</title>
+    <style>
+      @page { size: A4 portrait; margin: 4mm; }
+      * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { margin: 0; padding: 0; background: #fff; font-family: Arial, sans-serif; }
+      .no-print, button { display: none !important; }
+      .wo-sheet { width: 100% !important; min-width: 0 !important; }
+      table { width: 100%; border-collapse: collapse; }
+    </style>
+  </head>
+  <body>${clonedHtml}<script>setTimeout(() => { window.print(); }, 200);</script></body>
+</html>`);
+        printTab.document.close();
+      }
     } finally {
       setIsPreparingPrint(false);
     }
