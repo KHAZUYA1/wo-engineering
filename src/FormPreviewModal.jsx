@@ -74,8 +74,10 @@ const MISSING_LABEL_MAP = {
   "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
   "Nama SUPERVISOR Engineering": "Nama Supervisor (Engineering)",
   "Nama CHIEF Engineering": "Nama Chief (Engineering)",
+  "Nama MANAGER HRD Engineering": "Nama Manager HRD (Engineering)",
   "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
   "TTD Elektronik CHIEF Engineering": "TTD Chief (Engineering)",
+  "TTD Elektronik MANAGER HRD Engineering": "TTD Manager HRD (Engineering)",
 };
 
 const SLOT_LABELS = {
@@ -372,7 +374,6 @@ export default function FormPreviewModal({
   const handleApplyFromModal = (modalPayload) => {
     const { slotKey, imageData } = modalPayload;
     const nextSignatures = { ...signatures };
-    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
     nextSignatures[slotKey] =
       imageData && imageData.startsWith("data:image/")
         ? imageData
@@ -483,11 +484,13 @@ export default function FormPreviewModal({
   const missingEngNames = [
     !engNames.supervisor?.trim() && "Nama SUPERVISOR Engineering",
     !engNames.chief?.trim() && "Nama CHIEF Engineering",
+    !engNames.managerHrd?.trim() && "Nama MANAGER HRD Engineering",
   ].filter(Boolean);
 
   const missingEngSignatures = [
     !signatures.eng_spv && "TTD Elektronik SUPERVISOR Engineering",
     !signatures.eng_chief && "TTD Elektronik CHIEF Engineering",
+    !signatures.eng_hrd && "TTD Elektronik MANAGER HRD Engineering",
   ].filter(Boolean);
 
   const missingRequirements = [
@@ -523,7 +526,8 @@ export default function FormPreviewModal({
       `Dokumen Work Order belum dapat ${actionLabel}.\n\n` +
         `${lines.join("\n")}\n\n` +
         `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
-        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Chief (Manager HRD & President Director opsional / manual).`,
+        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Manager HRD.\n` +
+        `TTD President Director opsional dan boleh manual.`,
     );
   };
 
@@ -637,7 +641,6 @@ export default function FormPreviewModal({
           }
         });
 
-        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
@@ -737,8 +740,7 @@ export default function FormPreviewModal({
           ticket?.engPresidentDirector ??
           defaultPresDir,
       };
-      const activeNote =
-        signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
+      const activeNote = signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
 
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Work Order", {
@@ -1657,13 +1659,13 @@ export default function FormPreviewModal({
                       Lengkapi TTD elektronik Peminta (s/d{" "}
                       <strong>Supervisor</strong>; Chief–GM boleh manual) dan
                       informasikan <strong>Team Engineering</strong> agar
-                      melengkapi data & TTD s/d <strong>Chief</strong>.{" "}
+                      melengkapi data & TTD s/d <strong>Manager HRD</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
                     </>
                   ) : null}
-                  <em>(Manager HRD & President Director boleh manual.)</em>
+                  <em>(President Director boleh manual.)</em>
                 </span>
               </span>
             ) : (
@@ -1942,7 +1944,7 @@ export default function FormPreviewModal({
                     CHIEF *
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
-                    MANAGER HRD
+                    MANAGER HRD *
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
                     PRESIDENT DIRECTOR
