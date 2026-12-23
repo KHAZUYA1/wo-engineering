@@ -24,6 +24,51 @@ const DEFAULT_ENG_NAMES = {
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
 
+const ALLOWED_DEPARTMENTS = [
+  "Engineering",
+  "HRDGA",
+  "QA",
+  "QC",
+  "PPIC",
+  "Acounting",
+  "Procurement",
+  "Development",
+  "HSE",
+  "Produksi",
+  "Cutting",
+  "Finishing",
+  "Mekanik",
+];
+
+const DEPT_ALIAS_MAP = {
+  engineering: "Engineering",
+  hrdga: "HRDGA",
+  hrd: "HRDGA",
+  "hrd/ga": "HRDGA",
+  qa: "QA",
+  qc: "QC",
+  ppic: "PPIC",
+  acounting: "Acounting",
+  accounting: "Acounting",
+  procurement: "Procurement",
+  po: "Procurement",
+  development: "Development",
+  hse: "HSE",
+  produksi: "Produksi",
+  cutting: "Cutting",
+  finishing: "Finishing",
+  mekanik: "Mekanik",
+};
+
+function normalizeDeptName(rawDept) {
+  const key = String(rawDept || "")
+    .trim()
+    .toLowerCase();
+  if (DEPT_ALIAS_MAP[key]) return DEPT_ALIAS_MAP[key];
+  const exact = ALLOWED_DEPARTMENTS.find((d) => d.toLowerCase() === key);
+  return exact || "Engineering";
+}
+
 const MISSING_LABEL_MAP = {
   "TTD Elektronik Request By (Peminta)": "Request By (Peminta)",
   "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
@@ -253,7 +298,8 @@ export default function FormPreviewModal({
     );
 
     setEngNames({
-      admin: saved?.engNames?.admin ?? ticket?.engAdmin ?? DEFAULT_ENG_NAMES.admin,
+      admin:
+        saved?.engNames?.admin ?? ticket?.engAdmin ?? DEFAULT_ENG_NAMES.admin,
       supervisor:
         saved?.engNames?.supervisor ?? ticket?.engSupervisor ?? defaultEngSpv,
       chief: saved?.engNames?.chief ?? ticket?.engChief ?? defaultEngChief,
@@ -289,6 +335,7 @@ export default function FormPreviewModal({
   const issueDate = settings?.docIssueDate || "01 Desember 2025";
   const revision = settings?.docRevision || "01";
   const pageLabel = settings?.docPage || "1 dari 1";
+  const cleanDepartment = normalizeDeptName(ticket.department);
 
   const verifyAndPersist = (
     nextSignatures = signatures,
@@ -455,7 +502,9 @@ export default function FormPreviewModal({
 
   const currentSigHash = computeSignaturesHash(signatures);
   const isSignaturesSaved =
-    currentSigHash !== "" && savedSigHash !== "" && savedSigHash === currentSigHash;
+    currentSigHash !== "" &&
+    savedSigHash !== "" &&
+    savedSigHash === currentSigHash;
 
   const canPrint = missingRequirements.length === 0 && isSignaturesSaved;
 
@@ -659,6 +708,43 @@ export default function FormPreviewModal({
   const handleDownloadExcel = async () => {
     setIsExportingExcel(true);
     try {
+      const saved = loadSavedPreviewState(ticket.id) || {};
+      const activeSignatures = {
+        ...(ticket?.signatures || {}),
+        ...(saved?.signatures || {}),
+        ...signatures,
+      };
+      const activeMetas = {
+        ...(ticket?.approvalMetas || {}),
+        ...(saved?.approvalMetas || {}),
+        ...approvalMetas,
+      };
+      const activeEngNames = {
+        admin: engNames.admin ?? saved?.engNames?.admin ?? ticket?.engAdmin ?? "",
+        supervisor:
+          engNames.supervisor ??
+          saved?.engNames?.supervisor ??
+          ticket?.engSupervisor ??
+          defaultEngSpv,
+        chief:
+          engNames.chief ??
+          saved?.engNames?.chief ??
+          ticket?.engChief ??
+          defaultEngChief,
+        managerHrd:
+          engNames.managerHrd ??
+          saved?.engNames?.managerHrd ??
+          ticket?.engManagerHrd ??
+          defaultEngHrd,
+        presidentDirector:
+          engNames.presidentDirector ??
+          saved?.engNames?.presidentDirector ??
+          ticket?.engPresidentDirector ??
+          defaultPresDir,
+      };
+      const activeNote =
+        signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
+
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Work Order", {
         views: [{ showGridLines: true }],
@@ -804,7 +890,7 @@ export default function FormPreviewModal({
       const identities = [
         ["Name/성명", ticket.requesterName || ""],
         ["NIP/사번", ticket.requesterNip || ""],
-        ["Departement/부서", ticket.department || ""],
+        ["Departement/부서", cleanDepartment],
         ["Section과 / 섹션", ticket.section || ticket.lineLocation || ""],
         ["Request Date/신청일", ticket.requestDate || ticket.createdAt || ""],
       ];
@@ -868,11 +954,11 @@ export default function FormPreviewModal({
         "GM",
       ];
       const reqNames = [
-        ticket.requesterName || "",
-        ticket.reqSupervisor || "",
-        ticket.reqChief || "",
-        ticket.reqManager || "",
-        ticket.reqGm || "",
+        activeMetas.req_by?.signerName || ticket.requesterName || "",
+        activeMetas.req_spv?.signerName || ticket.reqSupervisor || "",
+        activeMetas.req_chief?.signerName || ticket.reqChief || "",
+        activeMetas.req_mgr?.signerName || ticket.reqManager || "",
+        activeMetas.req_gm?.signerName || ticket.reqGm || "",
       ];
       const reqSigKeys = ["req_by", "req_spv", "req_chief", "req_mgr", "req_gm"];
       const spans8 = [
@@ -900,11 +986,12 @@ export default function FormPreviewModal({
       spans8.forEach(([s, e], idx) => {
         if (s !== e) ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = signatures[reqSigKeys[idx]];
+        const sig = activeSignatures[reqSigKeys[idx]];
         if (sig && sig.startsWith("data:image/")) {
           addBase64ImageToExcel(wb, ws, sig, s, reqSigRow, 100, 38);
-        } else if (approvalMetas[reqSigKeys[idx]]) {
-          ws.getCell(r, s).value = `APPROVED (${approvalMetas[reqSigKeys[idx]].stampId || "E-SIGN"})`;
+        } else if (activeMetas[reqSigKeys[idx]]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[reqSigKeys[idx]].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 38;
@@ -932,11 +1019,11 @@ export default function FormPreviewModal({
         "PRESIDENT DIRECTOR",
       ];
       const engNameValues = [
-        engNames.admin,
-        engNames.supervisor,
-        engNames.chief,
-        engNames.managerHrd,
-        engNames.presidentDirector,
+        activeEngNames.admin,
+        activeEngNames.supervisor,
+        activeEngNames.chief,
+        activeEngNames.managerHrd,
+        activeEngNames.presidentDirector,
       ];
       const engSigKeys = [
         "eng_admin",
@@ -963,11 +1050,12 @@ export default function FormPreviewModal({
       spans8.forEach(([s, e], idx) => {
         if (s !== e) ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = signatures[engSigKeys[idx]];
+        const sig = activeSignatures[engSigKeys[idx]];
         if (sig && sig.startsWith("data:image/")) {
           addBase64ImageToExcel(wb, ws, sig, s, engSigRow, 100, 38);
-        } else if (approvalMetas[engSigKeys[idx]]) {
-          ws.getCell(r, s).value = `APPROVED (${approvalMetas[engSigKeys[idx]].stampId || "E-SIGN"})`;
+        } else if (activeMetas[engSigKeys[idx]]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[engSigKeys[idx]].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 38;
@@ -1031,9 +1119,10 @@ export default function FormPreviewModal({
             : "[ ] Team Engineer   [ ] Vendor";
       const descText = [
         ticket.description || "",
+        `Status: ${ticket.status || "-"} | Prioritas: ${ticket.priority || "-"}`,
         `Penerima: ${ticket.receiverName || ticket.assignedPic || "-"} | Tgl/Jam: ${ticket.receivedDate || "-"} ${ticket.receivedTime || ""}`,
         `Pelaksana: ${execText}`,
-        signedBy ? `Catatan: ${signedBy}` : "",
+        activeNote ? `Catatan: ${activeNote}` : "",
       ]
         .filter(Boolean)
         .join("\n");
@@ -1041,7 +1130,7 @@ export default function FormPreviewModal({
       ws.mergeCells(detailRow, 5, detailRow, 8);
       ws.getCell(detailRow, 5).value = descText;
       styleRange(detailRow, 5, detailRow, 8, { fontSize: 9, vertical: "top" });
-      ws.getRow(detailRow).height = 60;
+      ws.getRow(detailRow).height = 64;
 
       r += 1;
       ws.mergeCells(r, 1, r, 8);
@@ -1166,11 +1255,12 @@ export default function FormPreviewModal({
       vendorSpans.forEach(({ s, e, key }) => {
         ws.mergeCells(r, s, r, e);
         styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = signatures[key];
+        const sig = activeSignatures[key];
         if (sig && sig.startsWith("data:image/")) {
           addBase64ImageToExcel(wb, ws, sig, s, vendorSigRow, 120, 40);
-        } else if (approvalMetas[key]) {
-          ws.getCell(r, s).value = `APPROVED (${approvalMetas[key].stampId || "E-SIGN"})`;
+        } else if (activeMetas[key]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[key].stampId || "E-SIGN"})`;
         }
       });
       ws.getRow(r).height = 42;
@@ -1419,7 +1509,9 @@ export default function FormPreviewModal({
         docNumber={ticket.id || "WO-DRAFT"}
         slotKey={activeSigModal?.key || ""}
         slotLabel={activeSigModal?.label || ""}
-        initialApproval={activeSigModal ? approvalMetas[activeSigModal.key] : null}
+        initialApproval={
+          activeSigModal ? approvalMetas[activeSigModal.key] : null
+        }
         onApply={handleApplyFromModal}
       />
 
@@ -1484,7 +1576,15 @@ export default function FormPreviewModal({
               </button>
             )}
 
-            {/* Tombol Excel (.xlsx) disembunyikan agar semua prosedur lewat Print Form */}
+            <button
+              type="button"
+              onClick={handleDownloadExcel}
+              disabled={isExportingExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {isExportingExcel ? "Membuat Excel..." : "Excel (.xlsx)"}
+            </button>
 
             <button
               type="button"
@@ -1704,7 +1804,7 @@ export default function FormPreviewModal({
                     Departement/부서
                   </td>
                   <td className="border border-black px-2 py-1 font-semibold">
-                    : {ticket.department || ""}
+                    : {cleanDepartment}
                   </td>
                   <td className="border border-black px-2 py-1">
                     <span className="inline-flex items-center align-middle">
