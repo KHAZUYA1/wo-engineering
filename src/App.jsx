@@ -74,6 +74,9 @@ const ALLOWED_DEPARTMENTS = [
 
 const DEFAULT_DEPARTMENTS = [...ALLOWED_DEPARTMENTS];
 
+const DEFAULT_SHEET_URL =
+  "https://docs.google.com/spreadsheets/d/1Ov1_s0yP6eDCQefVrk42T3VYK-rJlqZhA9vc-wKBCUo/edit";
+
 const DEFAULT_SHEET_WEBHOOK_URL =
   "https://script.google.com/macros/s/AKfycbx5dm8fldrAMHbIO0qyIGZxnJk4C--KJ1BRvJ28zCN8fZ_8TuEEvPiCTIzTHG0EL8Wpmw/exec";
 
@@ -133,6 +136,8 @@ const DEFAULT_SETTINGS = {
   adminPin: "Ypdf091001",
   targetWhatsapp: "6282270189045",
   targetEmail: "yuda@pgcm.co.kr",
+  whatsappWebhookUrl: "",
+  googleSheetViewUrl: DEFAULT_SHEET_URL,
   googleSheetWebhookUrl: DEFAULT_SHEET_WEBHOOK_URL,
   lastSheetSyncAt: "",
   lastSheetSyncCount: 0,
@@ -149,7 +154,7 @@ const DEFAULT_SETTINGS = {
   customLogoDataUrl: "",
   appTitle: "Engineering Work Order & Waiting List",
   loginSubtitle:
-    "Isi Surat Permintaan Pekerjaan (FM-IT-SOP-01-01) langsung di sistem, download/cetak PDF untuk tanda tangan manual, dan pantau antrian Engineering secara real-time di PC maupun HP.",
+    "Isi Surat Permintaan Pekerjaan (FM-IT-SOP-01-01) langsung di sistem, cetak form A4 untuk tanda tangan manual, dan pantau antrian Engineering secara real-time di PC maupun HP.",
   announcementText: "",
   videoChannelTitle: "Channel Info, Pengumuman, Tutorial & Promo",
   videoChannelDesc:
@@ -165,6 +170,9 @@ const DEFAULT_SETTINGS = {
   docIssueDate: "01 Desember 2025",
   docRevision: "01",
   docPage: "1 dari 1",
+  defaultEngSupervisor: "Erwin Setiawan",
+  defaultEngChief: "Yuda Pamungkas",
+  defaultEngManagerHrd: "Widya Januar Kurniawan",
   presidentDirectorName: "Mr. KANG BYOUNGHA",
   requireMgmtApproval: true,
   allowUserPrintForm: true,
@@ -176,7 +184,7 @@ const DEFAULT_SETTINGS = {
 const FAQ_ITEMS = [
   {
     q: "Bagaimana cara membuat & mencetak Form Request Work Order?",
-    a: "Klik tombol 'Buat Form Request WO', isi data pemohon, jenis pekerjaan, serta keterangan/foto, lalu simpan. Setelah terbit, klik 'Preview / PDF / Print' untuk mencetak atau menyimpan PDF guna tanda tangan manual.",
+    a: "Klik tombol 'Buat Form Request WO', isi data pemohon, jenis pekerjaan, serta keterangan/foto, lalu simpan. Setelah terbit, klik 'Preview / Print' untuk mencetak form A4 atau buka di Google Sheet.",
   },
   {
     q: "Apakah user bisa mengedit atau menarik ulang form yang salah input?",
@@ -615,6 +623,10 @@ export default function App() {
         setSettings((prev) => ({
           ...prev,
           ...data,
+          googleSheetViewUrl:
+            data.googleSheetViewUrl ||
+            prev.googleSheetViewUrl ||
+            DEFAULT_SHEET_URL,
           googleSheetWebhookUrl:
             data.googleSheetWebhookUrl ||
             prev.googleSheetWebhookUrl ||
@@ -662,6 +674,8 @@ export default function App() {
     if (session?.role !== "admin") return;
     const normalizedSettings = {
       ...newSettings,
+      googleSheetViewUrl:
+        (newSettings.googleSheetViewUrl || "").trim() || DEFAULT_SHEET_URL,
       googleSheetWebhookUrl:
         (newSettings.googleSheetWebhookUrl || "").trim() ||
         DEFAULT_SHEET_WEBHOOK_URL,
@@ -730,6 +744,7 @@ export default function App() {
     const nextEngNames = payload.engNames || {};
     const firestorePatch = {
       signatures: payload.signatures || {},
+      approvalMetas: payload.approvalMetas || {},
       engAdmin: (nextEngNames.admin || "").trim(),
       engSupervisor: (nextEngNames.supervisor || "").trim(),
       engChief: (nextEngNames.chief || "").trim(),
@@ -1056,7 +1071,7 @@ export default function App() {
         setNotifBanner({
           ticket: updatedTicket,
           eventType: "NEW_WO",
-          message: `Revisi form ${updatedTicket.id} berhasil disimpan! Silakan Preview / Download PDF / Print ulang.`,
+          message: `Revisi form ${updatedTicket.id} berhasil disimpan! Silakan Preview / Print ulang.`,
         });
         return;
       }
@@ -1108,7 +1123,7 @@ export default function App() {
       setNotifBanner({
         ticket: newTicket,
         eventType: "NEW_WO",
-        message: `Form ${newTicket.id} terbit otomatis berurutan! Silakan Preview, Download PDF, atau Print untuk TTD manual.`,
+        message: `Form ${newTicket.id} terbit otomatis berurutan! Silakan Preview / Print atau buka di Google Sheet.`,
       });
     } catch (err) {
       console.error("Gagal menyimpan WO:", err);
@@ -1138,9 +1153,9 @@ export default function App() {
       handoverStatus: ticket.handoverStatus || "Berkas TTD Diterima Engineering",
       engineeringNotes: ticket.engineeringNotes || "",
       engAdmin: ticket.engAdmin || session?.name || "",
-      engSupervisor: ticket.engSupervisor || "Erwin Setiawan",
-      engChief: ticket.engChief || "Yuda Pamungkas",
-      engManagerHrd: ticket.engManagerHrd || "Widya Januar Kurniawan",
+      engSupervisor: ticket.engSupervisor || settings.defaultEngSupervisor || "Erwin Setiawan",
+      engChief: ticket.engChief || settings.defaultEngChief || "Yuda Pamungkas",
+      engManagerHrd: ticket.engManagerHrd || settings.defaultEngManagerHrd || "Widya Januar Kurniawan",
       receivedDate: ticket.receivedDate || todayStr,
       receivedTime: ticket.receivedTime || timeStr,
       receiverName: ticket.receiverName || session?.name || "",
@@ -1480,7 +1495,7 @@ export default function App() {
       .join(" · ");
 
     const canUserEditOrWithdraw =
-      session.role === "user" && ticket.status !== "Done";
+      session?.role === "user" && ticket.status !== "Done";
     const cardPadClass =
       settings.cardDensity === "compact" ? "p-3.5 sm:p-4" : "p-4 sm:p-5";
 
@@ -1594,7 +1609,7 @@ export default function App() {
           </div>
 
           <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end justify-between gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-            {(session.role === "admin" ||
+            {(session?.role === "admin" ||
               settings.allowUserPrintForm !== false) && (
               <button
                 type="button"
@@ -1602,7 +1617,7 @@ export default function App() {
                 className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl ${activeTheme.accentBtn} text-white text-xs font-semibold transition cursor-pointer`}
               >
                 <Printer className="w-3.5 h-3.5" />
-                Preview / PDF / Print
+                Preview / Print
               </button>
             )}
 
@@ -1628,7 +1643,7 @@ export default function App() {
               </div>
             )}
 
-            {session.role === "admin" && (
+            {session?.role === "admin" && (
               <button
                 type="button"
                 onClick={() => openManageModal(ticket)}
@@ -2201,7 +2216,7 @@ export default function App() {
             <div className="bg-slate-900/92 backdrop-blur-xl border border-teal-400/40 text-white rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-lg">
               <div className="space-y-1">
                 <p className="text-xs font-bold uppercase tracking-wider text-teal-300">
-                  Form Siap Preview, Download PDF &amp; Print
+                  Form Siap Preview &amp; Print
                 </p>
                 <p className="text-xs sm:text-sm text-slate-100">
                   {notifBanner.message}
@@ -2214,7 +2229,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Preview / PDF / Print ({settings.docNumber})
+                  Preview / Print ({settings.docNumber})
                 </button>
                 <button
                   type="button"
@@ -2645,7 +2660,7 @@ export default function App() {
 
       {renderFooter()}
 
-      {confirmResetOpen && session.role === "admin" && (
+      {confirmResetOpen && session?.role === "admin" && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4">
             <h3 className="text-lg font-bold text-slate-900">
@@ -2689,7 +2704,7 @@ export default function App() {
         />
       )}
 
-      {manageTicket && session.role === "admin" && (
+      {manageTicket && session?.role === "admin" && (
         <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs overflow-y-auto flex items-start justify-center p-2 sm:p-4">
           <div className="m-auto bg-white/96 backdrop-blur-xl rounded-2xl max-w-3xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 sm:my-8">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-3">
@@ -3315,7 +3330,7 @@ export default function App() {
         />
       )}
 
-      {isSettingsOpen && session.role === "admin" && (
+      {isSettingsOpen && session?.role === "admin" && (
         <SettingsModal
           settings={settings}
           defaultDepartments={ALLOWED_DEPARTMENTS}
