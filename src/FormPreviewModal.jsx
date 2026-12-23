@@ -206,24 +206,6 @@ function SignatureSlot({
   );
 }
 
-async function getImageDimensionsFromDataUrl(dataUrl) {
-  if (!dataUrl || typeof dataUrl !== "string") return null;
-  try {
-    return await new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () =>
-        resolve({
-          width: img.naturalWidth || img.width || 240,
-          height: img.naturalHeight || img.height || 90,
-        });
-      img.onerror = () => resolve(null);
-      img.src = dataUrl;
-    });
-  } catch {
-    return null;
-  }
-}
-
 function addBase64ImageToExcel(
   wb,
   ws,
@@ -234,7 +216,6 @@ function addBase64ImageToExcel(
   boxHeightPx,
   offsetXRatio = 0.2,
   offsetYRatio = 0.12,
-  customDims = null,
 ) {
   if (
     !dataUrl ||
@@ -255,23 +236,11 @@ function addBase64ImageToExcel(
     extension: ext === "webp" ? "png" : ext,
   });
 
-  let drawW = Math.max(24, boxWidthPx);
-  let drawH = Math.max(18, boxHeightPx);
-
-  if (customDims?.width && customDims?.height) {
-    const scale = Math.min(
-      boxWidthPx / customDims.width,
-      boxHeightPx / customDims.height,
-    );
-    drawW = Math.max(24, Math.round(customDims.width * scale));
-    drawH = Math.max(16, Math.round(customDims.height * scale));
-  }
-
   ws.addImage(imageId, {
     tl: { col: col - 1 + offsetXRatio, row: row - 1 + offsetYRatio },
     ext: {
-      width: drawW,
-      height: drawH,
+      width: Math.max(24, boxWidthPx),
+      height: Math.max(18, boxHeightPx),
     },
     editAs: "oneCell",
   });
@@ -286,7 +255,7 @@ export default function FormPreviewModal({
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
   const [approvalMetas, setApprovalMetas] = useState({});
-  const [activeSigModal, setActiveSigModal] = useState(null);
+  const [activeSigModal, setActiveSigModal] = useState(null); // { key, label }
   const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
@@ -403,6 +372,7 @@ export default function FormPreviewModal({
   const handleApplyFromModal = (modalPayload) => {
     const { slotKey, imageData } = modalPayload;
     const nextSignatures = { ...signatures };
+    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
     nextSignatures[slotKey] =
       imageData && imageData.startsWith("data:image/")
         ? imageData
@@ -667,6 +637,7 @@ export default function FormPreviewModal({
           }
         });
 
+        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
@@ -845,58 +816,25 @@ export default function FormPreviewModal({
       const hasCustomLogo =
         settings?.brandSymbol === "custom" && settings?.customLogoDataUrl;
 
-      ws.getRow(1).height = 20;
-      ws.getRow(2).height = 20;
-      ws.getRow(3).height = 22;
-      ws.getRow(4).height = 21;
-
-      const col1WidthPx = (ws.getColumn(1).width || 12) * 7.5;
-      const col2WidthPx = (ws.getColumn(2).width || 20) * 7.5;
-      const mergedLogoWidthPx = col1WidthPx + col2WidthPx;
-      const row1To3HeightPx = ((20 + 20 + 22) * 96) / 72;
-
-      const logoDims = hasCustomLogo
-        ? await getImageDimensionsFromDataUrl(settings.customLogoDataUrl)
-        : null;
-
       ws.mergeCells("A1:B3");
-      ws.getCell("A1").value = hasCustomLogo
-        ? `\n\n\n${companyName}`
-        : companyName;
+      ws.getCell("A1").value = hasCustomLogo ? `\n\n${companyName}` : companyName;
       styleRange(1, 1, 3, 2, {
         bold: true,
-        fontSize: 9.5,
+        fontSize: 10,
         horizontal: "center",
         vertical: hasCustomLogo ? "bottom" : "middle",
       });
-
       if (hasCustomLogo) {
-        const maxLogoW = mergedLogoWidthPx * 0.72;
-        const maxLogoH = row1To3HeightPx * 0.56;
-        const aspect =
-          logoDims?.width && logoDims?.height
-            ? logoDims.width / logoDims.height
-            : 2.3;
-        let fitW = maxLogoW;
-        let fitH = fitW / aspect;
-        if (fitH > maxLogoH) {
-          fitH = maxLogoH;
-          fitW = fitH * aspect;
-        }
-        const centerOffsetPx = Math.max(0, (mergedLogoWidthPx - fitW) / 2);
-        const offsetXRatio = Math.min(0.95, centerOffsetPx / col1WidthPx);
-
         addBase64ImageToExcel(
           wb,
           ws,
           settings.customLogoDataUrl,
           1,
           1,
-          fitW,
-          fitH,
-          offsetXRatio,
-          0.18,
-          logoDims,
+          100,
+          30,
+          0.35,
+          0.1,
         );
       }
 
@@ -937,6 +875,11 @@ export default function FormPreviewModal({
       ws.getCell("G4").value = "Halaman";
       ws.getCell("H4").value = `: ${pageLabel}`;
       styleRange(4, 7, 4, 8, { fontSize: 9 });
+
+      ws.getRow(1).height = 19;
+      ws.getRow(2).height = 19;
+      ws.getRow(3).height = 19;
+      ws.getRow(4).height = 20;
 
       let r = 5;
       const identities = [
@@ -1554,6 +1497,7 @@ export default function FormPreviewModal({
           document.body,
         )}
 
+      {/* Jendela Khusus Signature Studio */}
       <SignatureModal
         isOpen={Boolean(activeSigModal)}
         onClose={() => setActiveSigModal(null)}
@@ -1567,6 +1511,7 @@ export default function FormPreviewModal({
       />
 
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+        {/* Toolbar Preview */}
         <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
@@ -1688,6 +1633,7 @@ export default function FormPreviewModal({
           </div>
         </div>
 
+        {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
@@ -1737,11 +1683,13 @@ export default function FormPreviewModal({
           />
         </div>
 
+        {/* Lembar Form */}
         <div className="wo-sheet-scroll p-3 sm:p-6 overflow-x-auto bg-slate-100/70">
           <div
             ref={printAreaRef}
             className="wo-sheet min-w-[780px] mx-auto bg-white text-black border-2 border-black p-3 text-[10px] leading-snug"
           >
+            {/* 1. KOP STANDAR IATF */}
             <table className="w-full border-collapse border border-black mb-2">
               <tbody>
                 <tr>
@@ -1809,6 +1757,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 2. IDENTITAS PEMOHON & JENIS PEKERJAAN */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <tbody>
                 <tr>
@@ -1907,6 +1856,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 3. TTD YANG MEMINTA */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -1975,6 +1925,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
@@ -2080,6 +2031,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 4. URAIAN PEKERJAAN & FOTO / LAYOUT */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2118,6 +2070,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 5A. MAN POWER */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2185,6 +2138,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 5B. MATERIAL TERPAKAI */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2248,6 +2202,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 6. BLOK KHUSUS DIKERJAKAN OLEH VENDOR */}
             <table className="w-full border-collapse border border-black text-[9.5px]">
               <tbody>
                 <tr className="bg-emerald-100/80">
