@@ -255,7 +255,9 @@ function buildQrSvgString(payload = "", size = 34) {
         active = (code + r * 7 + c * 13) % 3 === 0;
       }
       if (active) {
-        rects.push(`<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`);
+        rects.push(
+          `<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`,
+        );
       }
     }
   }
@@ -846,7 +848,12 @@ export default function FormPreviewModal({
     }
   };
 
-  const renderPrintSlotHtml = (key, fallbackName, activeSignatures, activeMetas) => {
+  const renderPrintSlotHtml = (
+    key,
+    fallbackName,
+    activeSignatures,
+    activeMetas,
+  ) => {
     const meta = activeMetas?.[key];
     const sig = activeSignatures?.[key];
     if (meta) {
@@ -855,7 +862,9 @@ export default function FormPreviewModal({
       const signer = escapeHtml(meta.signerName || fallbackName || "Approved");
       const ts = escapeHtml(meta.timestamp || "");
       const imgHtml =
-        (meta.mode === "draw" || meta.mode === "upload" || meta.mode === "hybrid") &&
+        (meta.mode === "draw" ||
+          meta.mode === "upload" ||
+          meta.mode === "hybrid") &&
         meta.imageData
           ? `<img src="${meta.imageData}" style="max-height:28px;max-width:95px;object-fit:contain;display:block;margin:0 auto 2px;" />`
           : `<div style="display:inline-block;border:1.5px solid #0f766e;background:#f0fdfa;color:#0f766e;padding:2px 6px;border-radius:3px;font-weight:800;font-size:8px;">ACC • ${escapeHtml(stampId)}${ts ? `<div style="font-size:7px;font-weight:600;">${ts}</div>` : ""}</div>`;
@@ -889,9 +898,11 @@ export default function FormPreviewModal({
     const activeMetas = { ...(saved?.approvalMetas || {}), ...approvalMetas };
     const activeEngNames = {
       admin: engNames.admin ?? saved?.engNames?.admin ?? "",
-      supervisor: engNames.supervisor ?? saved?.engNames?.supervisor ?? defaultEngSpv,
+      supervisor:
+        engNames.supervisor ?? saved?.engNames?.supervisor ?? defaultEngSpv,
       chief: engNames.chief ?? saved?.engNames?.chief ?? defaultEngChief,
-      managerHrd: engNames.managerHrd ?? saved?.engNames?.managerHrd ?? defaultEngHrd,
+      managerHrd:
+        engNames.managerHrd ?? saved?.engNames?.managerHrd ?? defaultEngHrd,
       presidentDirector:
         engNames.presidentDirector ??
         saved?.engNames?.presidentDirector ??
@@ -922,7 +933,9 @@ export default function FormPreviewModal({
 
     const printTab = window.open("", "_blank");
     if (!printTab) {
-      alert("Pop-up browser terblokir. Izinkan pop-up untuk mencetak form A4.");
+      alert(
+        "Pop-up browser terblokir. Izinkan pop-up untuk mencetak form A4.",
+      );
       return;
     }
 
