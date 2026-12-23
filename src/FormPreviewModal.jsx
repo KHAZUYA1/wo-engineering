@@ -76,7 +76,6 @@ function normalizeDeptName(rawDept) {
 
 const MISSING_LABEL_MAP = {
   "TTD Elektronik Request By (Peminta)": "Request By (Peminta)",
-  "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
   "Nama SUPERVISOR Engineering": "Nama Supervisor (Engineering)",
   "Nama CHIEF Engineering": "Nama Chief (Engineering)",
   "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
@@ -441,7 +440,6 @@ export default function FormPreviewModal({
 
   const missingReqSignatures = [
     !signatures.req_by && "TTD Elektronik Request By (Peminta)",
-    !signatures.req_spv && "TTD Elektronik SUPERVISOR Peminta",
   ].filter(Boolean);
 
   const missingEngNames = [
@@ -486,7 +484,7 @@ export default function FormPreviewModal({
     alert(
       `Dokumen Work Order belum dapat ${actionLabel}.\n\n` +
         `${lines.join("\n")}\n\n` +
-        `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
+        `1. Peminta: wajib TTD elektronik Request By (SUPERVISOR–GM boleh manual).\n` +
         `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Chief (Manager HRD & President Director opsional / manual).`,
     );
   };
@@ -855,30 +853,68 @@ export default function FormPreviewModal({
       const imgUrl = canvas.toDataURL("image/png");
       setPrintPreviewUrl(imgUrl);
 
-      const imgEl = new Image();
-      imgEl.src = imgUrl;
-      if (imgEl.decode) {
-        await imgEl.decode().catch(() => {});
+      const printFrame = document.createElement("iframe");
+      printFrame.style.position = "fixed";
+      printFrame.style.right = "0";
+      printFrame.style.bottom = "0";
+      printFrame.style.width = "0";
+      printFrame.style.height = "0";
+      printFrame.style.border = "0";
+      document.body.appendChild(printFrame);
+
+      const doc = printFrame.contentWindow?.document;
+      if (doc && printFrame.contentWindow) {
+        doc.open();
+        doc.write(`
+          <!doctype html>
+          <html>
+            <head>
+              <title>Work Order ${ticket.id || ""}</title>
+              <style>
+                @page { size: A4 portrait; margin: 5mm; }
+                html, body {
+                  margin: 0;
+                  padding: 0;
+                  width: 100%;
+                  height: 100%;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  background: #ffffff;
+                }
+                img {
+                  max-width: 196mm;
+                  max-height: 276mm;
+                  width: auto;
+                  height: auto;
+                  object-fit: contain;
+                  display: block;
+                }
+              </style>
+            </head>
+            <body><img src="${imgUrl}" alt="Work Order" /></body>
+          </html>
+        `);
+        doc.close();
+        printFrame.contentWindow.focus();
+        printFrame.contentWindow.print();
+        setTimeout(() => {
+          printFrame.remove();
+          setIsPreparingPrint(false);
+        }, 1200);
+      } else {
+        document.body.classList.add("wo-is-printing");
+        const cleanup = () => {
+          document.body.classList.remove("wo-is-printing");
+          window.removeEventListener("afterprint", cleanup);
+        };
+        window.addEventListener("afterprint", cleanup);
+        window.print();
+        setTimeout(() => {
+          cleanup();
+          setIsPreparingPrint(false);
+        }, 1000);
       }
-
-      document.body.classList.add("wo-is-printing");
-
-      const cleanup = () => {
-        document.body.classList.remove("wo-is-printing");
-        window.removeEventListener("afterprint", cleanup);
-      };
-      window.addEventListener("afterprint", cleanup);
-
-      await new Promise((r) => setTimeout(r, 140));
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          window.print();
-          setTimeout(() => {
-            cleanup();
-            setIsPreparingPrint(false);
-          }, 1000);
-        });
-      });
     } catch (err) {
       console.error("Gagal menyiapkan print:", err);
       document.body.classList.remove("wo-is-printing");
@@ -913,6 +949,7 @@ export default function FormPreviewModal({
             max-height: 287mm !important;
             overflow: hidden !important;
           }
+          body.wo-is-printing #root,
           body.wo-is-printing > *:not(#wo-print-snapshot) {
             display: none !important;
           }
@@ -929,10 +966,7 @@ export default function FormPreviewModal({
             padding: 0 !important;
             background: #ffffff !important;
             overflow: hidden !important;
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            break-before: avoid !important;
-            break-after: avoid !important;
+            z-index: 2147483647 !important;
           }
           #wo-print-snapshot img {
             display: block !important;
@@ -940,11 +974,9 @@ export default function FormPreviewModal({
             width: auto !important;
             height: auto !important;
             max-width: 196mm !important;
-            max-height: 278mm !important;
+            max-height: 276mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
           }
         }
       `}</style>
@@ -1114,10 +1146,10 @@ export default function FormPreviewModal({
                   ) : null}
                   {formattedMissing.length > 0 ? (
                     <>
-                      Lengkapi TTD elektronik Peminta (s/d{" "}
-                      <strong>Supervisor</strong>; Chief–GM boleh manual) dan
-                      informasikan <strong>Team Engineering</strong> agar
-                      melengkapi data & TTD s/d <strong>Chief</strong>.{" "}
+                      Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
+                      SUPERVISOR–GM boleh manual) dan informasikan{" "}
+                      <strong>Team Engineering</strong> agar melengkapi data
+                      & TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
@@ -1323,7 +1355,7 @@ export default function FormPreviewModal({
                     Request By/요청자 *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    SUPERVISOR *
+                    SUPERVISOR
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
                     CHIEF
