@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   X,
   Printer,
@@ -231,7 +230,6 @@ export default function FormPreviewModal({
   const [isOpeningSheet, setIsOpeningSheet] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
   const [isClosingWithWa, setIsClosingWithWa] = useState(false);
-  const [printPreviewUrl, setPrintPreviewUrl] = useState("");
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
 
@@ -245,7 +243,6 @@ export default function FormPreviewModal({
 
   useEffect(() => {
     if (!ticket?.id) return;
-    setPrintPreviewUrl("");
     setSaveStatus("");
     setSheetStatus("");
 
@@ -289,12 +286,6 @@ export default function FormPreviewModal({
         "",
     );
   }, [ticket?.id, defaultEngSpv, defaultEngChief, defaultEngHrd, defaultPresDir]);
-
-  useEffect(() => {
-    return () => {
-      document.body.classList.remove("wo-is-printing");
-    };
-  }, []);
 
   if (!ticket) return null;
 
@@ -806,161 +797,169 @@ export default function FormPreviewModal({
     }
   };
 
+  // Render snapshot menggunakan iframe terisolasi agar oklch/color-mix dari CSS utama tidak memicu error html2canvas
   const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
-    await new Promise((r) => setTimeout(r, 140));
-
+    await new Promise((r) => setTimeout(r, 120));
     if (document.fonts && document.fonts.ready) {
       await document.fonts.ready;
     }
 
-    const colorCtx = document.createElement("canvas").getContext("2d");
-    const modernColorRegex =
-      /(?:color-mix\([^;{}]*\)|(?:oklab|oklch|lab|lch)\([^;{}]*\))/gi;
+    const hostFrame = document.createElement("iframe");
+    hostFrame.setAttribute("aria-hidden", "true");
+    Object.assign(hostFrame.style, {
+      position: "fixed",
+      left: "-10000px",
+      top: "0",
+      width: "840px",
+      height: "1200px",
+      border: "0",
+      opacity: "0",
+      pointerEvents: "none",
+    });
+    document.body.appendChild(hostFrame);
 
-    const sanitizeCssColors = (cssText = "") => {
-      if (typeof cssText !== "string") return cssText;
-      return cssText.replace(modernColorRegex, (match) => {
-        const lower = match.toLowerCase();
-        if (lower.includes("emerald")) return "#d1fae5";
-        if (lower.includes("slate")) return "#f1f5f9";
-        if (lower.includes("teal")) return "#0f766e";
-        if (lower.includes("rose")) return "#be123c";
-        if (lower.includes("amber")) return "#b45309";
-        try {
-          colorCtx.fillStyle = "#000000";
-          colorCtx.fillStyle = match;
-          const out = colorCtx.fillStyle;
-          return modernColorRegex.test(out) ? "#000000" : out;
-        } catch {
-          return "#000000";
+    try {
+      const frameDoc = hostFrame.contentDocument;
+      if (!frameDoc) {
+        throw new Error("Iframe isolasi tidak tersedia.");
+      }
+
+      const cloned = sheetEl.cloneNode(true);
+      cloned.querySelectorAll(".no-print, button").forEach((el) => el.remove());
+
+      cloned.querySelectorAll(".wo-name-input").forEach((inputEl) => {
+        const span = frameDoc.createElement("span");
+        span.textContent = inputEl.value || "";
+        span.style.display = "block";
+        span.style.textAlign = "center";
+        span.style.fontSize = "9px";
+        span.style.fontWeight =
+          inputEl.dataset.bold === "true" ? "600" : "500";
+        inputEl.replaceWith(span);
+      });
+
+      cloned.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
+        const key = slotEl.getAttribute("data-sig-key");
+        const dataUrl = activeSignatures?.[key];
+        if (
+          !approvalMetas?.[key] &&
+          dataUrl &&
+          dataUrl.startsWith("data:image/")
+        ) {
+          slotEl.innerHTML = "";
+          const img = frameDoc.createElement("img");
+          img.src = dataUrl;
+          img.alt = `TTD ${key}`;
+          img.style.width = "100%";
+          img.style.height = "100%";
+          img.style.objectFit = "contain";
+          img.style.display = "block";
+          slotEl.appendChild(img);
         }
       });
-    };
 
-    const canvas = await html2canvas(sheetEl, {
-      scale: 2,
-      useCORS: true,
-      allowTaint: true,
-      backgroundColor: "#ffffff",
-      logging: false,
-      ignoreElements: (el) => el.classList?.contains("no-print"),
-      onclone: (clonedDoc) => {
-        clonedDoc.querySelectorAll(".no-print").forEach((el) => {
-          el.style.display = "none";
-        });
+      frameDoc.open();
+      frameDoc.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { background: #ffffff; color: #000000; font-family: Arial, Helvetica, sans-serif; }
+      .wo-sheet { width: 794px; margin: 0 auto; background: #ffffff; color: #000000; border: 2px solid #000000; padding: 12px; font-size: 10px; line-height: 1.35; }
+      table { width: 100%; border-collapse: collapse; border: 1px solid #000000; margin-bottom: 8px; }
+      table:last-child { margin-bottom: 0; }
+      th, td { border: 1px solid #000000; padding: 3px 6px; vertical-align: middle; }
+      th { background: #d1fae5; font-weight: 700; text-align: center; }
+      .bg-slate-100 { background: #f1f5f9 !important; }
+      .bg-emerald-100\\/80 { background: #d1fae5 !important; }
+      .text-center { text-align: center; }
+      .text-right { text-align: right; }
+      .font-bold { font-weight: 700; }
+      .font-semibold { font-weight: 600; }
+      .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .align-top { vertical-align: top; }
+      .h-5 { height: 20px; }
+      .h-6 { height: 24px; }
+      .h-14 { height: 56px; }
+      .h-16 { height: 64px; }
+      .h-20 { height: 80px; }
+      .max-h-10 { max-height: 40px; }
+      .max-h-16 { max-height: 64px; }
+      .mx-auto { margin-left: auto; margin-right: auto; }
+      .object-contain { object-fit: contain; }
+      .whitespace-pre-wrap { white-space: pre-wrap; }
+      .inline-flex { display: inline-flex; align-items: center; }
+      .ml-1\\.5 { margin-left: 6px; }
+      .mr-3 { margin-right: 12px; }
+      .wo-tickbox { display: inline-flex; width: 14px; height: 14px; border: 1px solid #000000; background: #ffffff; align-items: center; justify-content: center; flex-shrink: 0; }
+      .wo-tickbox svg { width: 11px !important; height: 11px !important; }
+      [data-sig-key] { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; }
+      [data-sig-key] svg[aria-label="Verification Matrix"] { width: 32px !important; height: 32px !important; flex-shrink: 0; }
+      [data-sig-key] svg:not([aria-label="Verification Matrix"]) { width: 14px !important; height: 14px !important; flex-shrink: 0; }
+    </style>
+  </head>
+  <body></body>
+</html>`);
+      frameDoc.close();
+      frameDoc.body.appendChild(cloned);
 
-        clonedDoc.querySelectorAll("style").forEach((styleTag) => {
-          if (styleTag.textContent) {
-            styleTag.textContent = sanitizeCssColors(styleTag.textContent);
-          }
-        });
+      const imgs = Array.from(frameDoc.querySelectorAll("img"));
+      await Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                img.onload = res;
+                img.onerror = res;
+                setTimeout(res, 1200);
+              }),
+        ),
+      );
 
-        clonedDoc
-          .querySelectorAll("link[rel='stylesheet']")
-          .forEach((linkTag) => {
-            try {
-              const sheet = Array.from(document.styleSheets).find(
-                (s) =>
-                  s.href &&
-                  linkTag.href &&
-                  s.href.includes(linkTag.getAttribute("href")),
-              );
-              if (sheet && sheet.cssRules) {
-                const rulesText = Array.from(sheet.cssRules)
-                  .map((rule) => sanitizeCssColors(rule.cssText))
-                  .join("\n");
-                const cleanStyle = clonedDoc.createElement("style");
-                cleanStyle.textContent = rulesText;
-                linkTag.replaceWith(cleanStyle);
-              }
-            } catch {
-              linkTag.remove();
-            }
-          });
-
-        clonedDoc.querySelectorAll("*").forEach((el) => {
-          const rawStyle = el.getAttribute("style");
-          if (rawStyle && modernColorRegex.test(rawStyle)) {
-            el.setAttribute("style", sanitizeCssColors(rawStyle));
-          }
-        });
-
-        clonedDoc.querySelectorAll(".wo-tickbox svg").forEach((svgEl) => {
-          svgEl.setAttribute("width", "11");
-          svgEl.setAttribute("height", "11");
-          svgEl.style.width = "11px";
-          svgEl.style.height = "11px";
-          svgEl.style.maxWidth = "11px";
-          svgEl.style.maxHeight = "11px";
-        });
-
-        clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
-          const key = slotEl.getAttribute("data-sig-key");
-          const dataUrl = activeSignatures?.[key];
-          if (
-            !approvalMetas?.[key] &&
-            dataUrl &&
-            dataUrl.startsWith("data:image/")
-          ) {
-            slotEl.innerHTML = "";
-            const img = clonedDoc.createElement("img");
-            img.src = dataUrl;
-            img.alt = `TTD ${key}`;
-            img.style.width = "100%";
-            img.style.height = "100%";
-            img.style.objectFit = "contain";
-            img.style.display = "block";
-            slotEl.appendChild(img);
-          }
-        });
-
-        clonedDoc.querySelectorAll(".wo-name-input").forEach((inputEl) => {
-          const span = clonedDoc.createElement("span");
-          span.textContent = inputEl.value || "";
-          span.style.display = "block";
-          span.style.textAlign = "center";
-          span.style.fontSize = "9px";
-          span.style.fontWeight =
-            inputEl.dataset.bold === "true" ? "600" : "500";
-          inputEl.replaceWith(span);
-        });
-
-        const clonedSheet = clonedDoc.querySelector(".wo-sheet");
-        if (clonedSheet) {
-          clonedSheet.classList.remove("leading-tight");
-          clonedSheet.style.width = "794px";
-          clonedSheet.style.minWidth = "794px";
-          clonedSheet.style.maxWidth = "794px";
-          clonedSheet.style.margin = "0 auto";
-          clonedSheet.style.backgroundColor = "#ffffff";
-          clonedSheet.style.color = "#000000";
-          clonedSheet.style.lineHeight = "1.35";
-
-          clonedSheet.querySelectorAll("[class*='emerald']").forEach((hdr) => {
-            hdr.style.backgroundColor = "#d1fae5";
-            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
-              hdr.style.color = "#000000";
-            }
-          });
-
-          clonedSheet.querySelectorAll("[class*='bg-slate']").forEach((hdr) => {
-            hdr.style.backgroundColor = "#f1f5f9";
-            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
-              hdr.style.color = "#000000";
-            }
-          });
-        }
-      },
-    });
-
-    return canvas;
+      return await html2canvas(cloned, {
+        scale: 2,
+        backgroundColor: "#ffffff",
+        logging: false,
+        useCORS: true,
+        allowTaint: true,
+      });
+    } finally {
+      hostFrame.remove();
+    }
   };
 
-  const openPrintTabWithImage = (imgUrl) => {
-    const printTab = window.open("", "_blank");
-    if (!printTab) return false;
-    printTab.document.open();
-    printTab.document.write(`<!doctype html>
+  const handlePrintDirect = async () => {
+    const saved = loadSavedPreviewState(ticket.id);
+    const persistedHash = computeSignaturesHash(saved?.signatures || {});
+    const isActuallySaved =
+      currentSigHash !== "" &&
+      savedSigHash !== "" &&
+      savedSigHash === currentSigHash &&
+      persistedHash === currentSigHash;
+
+    if (missingRequirements.length > 0 || !isActuallySaved) {
+      showApprovalBlockedAlert("dicetak");
+      return;
+    }
+
+    const sheetEl = printAreaRef.current;
+    if (!sheetEl) return;
+
+    const latestSignatures = {
+      ...(saved?.signatures || {}),
+      ...signatures,
+    };
+
+    setIsPreparingPrint(true);
+    try {
+      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
+      const imgUrl = canvas.toDataURL("image/png");
+
+      const printTab = window.open("", "_blank");
+      if (printTab) {
+        printTab.document.open();
+        printTab.document.write(`<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -1015,82 +1014,15 @@ export default function FormPreviewModal({
     </script>
   </body>
 </html>`);
-    printTab.document.close();
-    return true;
-  };
-
-  const handlePrintDirect = async () => {
-    const saved = loadSavedPreviewState(ticket.id);
-    const persistedHash = computeSignaturesHash(saved?.signatures || {});
-    const isActuallySaved =
-      currentSigHash !== "" &&
-      savedSigHash !== "" &&
-      savedSigHash === currentSigHash &&
-      persistedHash === currentSigHash;
-
-    if (missingRequirements.length > 0 || !isActuallySaved) {
-      showApprovalBlockedAlert("dicetak");
-      return;
-    }
-
-    const sheetEl = printAreaRef.current;
-    if (!sheetEl) return;
-
-    const latestSignatures = {
-      ...(saved?.signatures || {}),
-      ...signatures,
-    };
-
-    setIsPreparingPrint(true);
-    try {
-      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
-      const imgUrl = canvas.toDataURL("image/png");
-      setPrintPreviewUrl(imgUrl);
-
-      if (!openPrintTabWithImage(imgUrl)) {
-        document.body.classList.add("wo-is-printing");
-        const cleanup = () => {
-          document.body.classList.remove("wo-is-printing");
-          window.removeEventListener("afterprint", cleanup);
-        };
-        window.addEventListener("afterprint", cleanup);
-        await new Promise((r) => setTimeout(r, 120));
-        window.print();
-        setTimeout(cleanup, 1000);
+        printTab.document.close();
+      } else {
+        alert(
+          "Pop-up browser terblokir. Izinkan pop-up untuk situs ini agar form A4 dapat dicetak bersih.",
+        );
       }
     } catch (err) {
-      console.error("Gagal menyiapkan snapshot print:", err);
-      const printTab = window.open("", "_blank");
-      if (printTab) {
-        const cloned = sheetEl.cloneNode(true);
-        cloned.querySelectorAll(".no-print, button").forEach((el) => el.remove());
-        cloned.querySelectorAll("svg").forEach((svg) => {
-          if (!svg.closest("[data-sig-key]")) {
-            svg.setAttribute("width", "12");
-            svg.setAttribute("height", "12");
-            svg.style.width = "12px";
-            svg.style.height = "12px";
-          }
-        });
-        printTab.document.open();
-        printTab.document.write(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Work Order ${ticket.id || ""}</title>
-    <style>
-      @page { size: A4 portrait; margin: 4mm; }
-      * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      body { margin: 0; padding: 0; background: #fff; font-family: Arial, sans-serif; font-size: 9.5px; }
-      table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
-      th, td { border: 1px solid #000; padding: 3px 5px; }
-      .wo-tickbox { display: inline-flex; width: 14px; height: 14px; border: 1px solid #000; align-items: center; justify-content: center; vertical-align: middle; }
-    </style>
-  </head>
-  <body>${cloned.outerHTML}<script>setTimeout(() => { window.print(); }, 200);</script></body>
-</html>`);
-        printTab.document.close();
-      }
+      console.error("Gagal menyiapkan print:", err);
+      alert(`Gagal menyiapkan print: ${err?.message || "Unknown error"}`);
     } finally {
       setIsPreparingPrint(false);
     }
@@ -1100,67 +1032,6 @@ export default function FormPreviewModal({
 
   return (
     <div className="wo-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs overflow-y-auto flex items-start justify-center p-2 sm:p-5">
-      <style>{`
-        #wo-print-snapshot {
-          display: none;
-        }
-        @media print {
-          @page {
-            size: A4 portrait;
-            margin: 4mm;
-          }
-          * {
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          html, body {
-            background: #ffffff !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 210mm !important;
-            max-width: 210mm !important;
-            height: 297mm !important;
-            overflow: hidden !important;
-          }
-          body.wo-is-printing #root,
-          body.wo-is-printing > *:not(#wo-print-snapshot) {
-            display: none !important;
-          }
-          #wo-print-snapshot {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            position: fixed !important;
-            inset: 0 !important;
-            width: 100vw !important;
-            height: 100vh !important;
-            background: #ffffff !important;
-            overflow: hidden !important;
-            z-index: 2147483647 !important;
-          }
-          #wo-print-snapshot img {
-            display: block !important;
-            max-width: 202mm !important;
-            max-height: 288mm !important;
-            width: auto !important;
-            height: auto !important;
-            object-fit: contain !important;
-            margin: 0 auto !important;
-          }
-        }
-      `}</style>
-
-      {printPreviewUrl &&
-        createPortal(
-          <div id="wo-print-snapshot">
-            <img
-              src={printPreviewUrl}
-              alt={`Print Work Order ${ticket.id || ""}`}
-            />
-          </div>,
-          document.body,
-        )}
-
       <SignatureModal
         isOpen={Boolean(activeSigModal)}
         onClose={() => setActiveSigModal(null)}
@@ -1174,7 +1045,7 @@ export default function FormPreviewModal({
       />
 
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
+        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-teal-500/20 text-teal-200 border border-teal-400/30">
@@ -1276,7 +1147,7 @@ export default function FormPreviewModal({
           </div>
         </div>
 
-        <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div className="bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
               {esignEnabled
