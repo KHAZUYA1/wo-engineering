@@ -6,11 +6,12 @@ import {
   Download,
   PenTool,
   Eraser,
-  ExternalLink,
+  FileSpreadsheet,
   Save,
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
+import ExcelJS from "exceljs";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import SignatureModal, { ApprovalBadgeRenderer } from "./SignatureModal";
@@ -22,12 +23,6 @@ const DEFAULT_ENG_NAMES = {
   managerHrd: "Widya Januar Kurniawan",
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
-
-const DEFAULT_GOOGLE_SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/1Ov1_s0yP6eDCQefVrk42T3VYK-rJlqZhA9vc-wKBCUo/edit";
-
-const DEFAULT_GOOGLE_SHEET_WEBHOOK_URL =
-  "https://script.google.com/macros/s/AKfycbx5dm8fldrAMHbIO0qyIGZxnJk4C--KJ1BRvJ28zCN8fZ_8TuEEvPiCTIzTHG0EL8Wpmw/exec";
 
 const ALLOWED_DEPARTMENTS = [
   "Engineering",
@@ -76,6 +71,7 @@ function normalizeDeptName(rawDept) {
 
 const MISSING_LABEL_MAP = {
   "TTD Elektronik Request By (Peminta)": "Request By (Peminta)",
+  "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
   "Nama SUPERVISOR Engineering": "Nama Supervisor (Engineering)",
   "Nama CHIEF Engineering": "Nama Chief (Engineering)",
   "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
@@ -210,6 +206,77 @@ function SignatureSlot({
   );
 }
 
+async function getImageDimensionsFromDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== "string") return null;
+  try {
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () =>
+        resolve({
+          width: img.naturalWidth || img.width || 240,
+          height: img.naturalHeight || img.height || 90,
+        });
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function addBase64ImageToExcel(
+  wb,
+  ws,
+  dataUrl,
+  col,
+  row,
+  boxWidthPx,
+  boxHeightPx,
+  offsetXRatio = 0.2,
+  offsetYRatio = 0.12,
+  customDims = null,
+) {
+  if (
+    !dataUrl ||
+    typeof dataUrl !== "string" ||
+    !dataUrl.startsWith("data:image/")
+  ) {
+    return;
+  }
+  const match = dataUrl.match(
+    /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i,
+  );
+  if (!match) return;
+
+  const ext =
+    match[1].toLowerCase() === "jpg" ? "jpeg" : match[1].toLowerCase();
+  const imageId = wb.addImage({
+    base64: match[2],
+    extension: ext === "webp" ? "png" : ext,
+  });
+
+  let drawW = Math.max(24, boxWidthPx);
+  let drawH = Math.max(18, boxHeightPx);
+
+  if (customDims?.width && customDims?.height) {
+    const scale = Math.min(
+      boxWidthPx / customDims.width,
+      boxHeightPx / customDims.height,
+    );
+    drawW = Math.max(24, Math.round(customDims.width * scale));
+    drawH = Math.max(16, Math.round(customDims.height * scale));
+  }
+
+  ws.addImage(imageId, {
+    tl: { col: col - 1 + offsetXRatio, row: row - 1 + offsetYRatio },
+    ext: {
+      width: drawW,
+      height: drawH,
+    },
+    editAs: "oneCell",
+  });
+}
+
 export default function FormPreviewModal({
   ticket,
   settings,
@@ -224,7 +291,7 @@ export default function FormPreviewModal({
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [isOpeningSheet, setIsOpeningSheet] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
   const [printPreviewUrl, setPrintPreviewUrl] = useState("");
   const [signedBy, setSignedBy] = useState("");
@@ -440,6 +507,7 @@ export default function FormPreviewModal({
 
   const missingReqSignatures = [
     !signatures.req_by && "TTD Elektronik Request By (Peminta)",
+    !signatures.req_spv && "TTD Elektronik SUPERVISOR Peminta",
   ].filter(Boolean);
 
   const missingEngNames = [
@@ -484,7 +552,7 @@ export default function FormPreviewModal({
     alert(
       `Dokumen Work Order belum dapat ${actionLabel}.\n\n` +
         `${lines.join("\n")}\n\n` +
-        `1. Peminta: wajib TTD elektronik Request By (SUPERVISOR–GM boleh manual).\n` +
+        `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
         `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Chief (Manager HRD & President Director opsional / manual).`,
     );
   };
@@ -521,97 +589,6 @@ export default function FormPreviewModal({
       }
     );
   });
-
-  const handleOpenInGoogleSheet = async () => {
-    setIsOpeningSheet(true);
-    const targetSheetUrl = (
-      settings?.googleSheetViewUrl || DEFAULT_GOOGLE_SHEET_URL
-    ).trim();
-    const popup = window.open(targetSheetUrl, "_blank", "noopener,noreferrer");
-
-    const webhookUrl = (
-      settings?.googleSheetWebhookUrl ||
-      localStorage.getItem("wo_gsheet_webhook_url") ||
-      DEFAULT_GOOGLE_SHEET_WEBHOOK_URL
-    ).trim();
-
-    if (!webhookUrl) {
-      setIsOpeningSheet(false);
-      return;
-    }
-
-    const saved = loadSavedPreviewState(ticket.id) || {};
-    const activeMetas = {
-      ...(ticket?.approvalMetas || {}),
-      ...(saved?.approvalMetas || {}),
-      ...approvalMetas,
-    };
-    const activeEngNames = {
-      admin: engNames.admin ?? saved?.engNames?.admin ?? ticket?.engAdmin ?? "",
-      supervisor:
-        engNames.supervisor ??
-        saved?.engNames?.supervisor ??
-        ticket?.engSupervisor ??
-        defaultEngSpv,
-      chief:
-        engNames.chief ??
-        saved?.engNames?.chief ??
-        ticket?.engChief ??
-        defaultEngChief,
-      managerHrd:
-        engNames.managerHrd ??
-        saved?.engNames?.managerHrd ??
-        ticket?.engManagerHrd ??
-        defaultEngHrd,
-      presidentDirector:
-        engNames.presidentDirector ??
-        saved?.engNames?.presidentDirector ??
-        ticket?.engPresidentDirector ??
-        defaultPresDir,
-    };
-    const activeNote =
-      signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
-
-    const row = [
-      1,
-      ticket.id || "",
-      docNumber,
-      ticket.requestDate || ticket.createdAt || "",
-      ticket.completedAt || "-",
-      cleanDepartment,
-      ticket.section || ticket.lineLocation || "-",
-      activeMetas.req_by?.signerName || ticket.requesterName || "",
-      ticket.requesterNip || "-",
-      ticket.jobType || "Repair",
-      ticket.category || "",
-      ticket.lineLocation || "-",
-      ticket.description || "",
-      ticket.priority || "P3",
-      ticket.approvedByManagement || "-",
-      ticket.status || "",
-      ticket.executorType || "Team Engineer",
-      `${activeEngNames.supervisor || "-"} / ${activeEngNames.chief || "-"}`,
-      [ticket.engineeringNotes, activeNote].filter(Boolean).join(" | ") || "-",
-    ];
-
-    try {
-      await fetch(webhookUrl, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sheetName: "Form WO Online",
-          ticketId: ticket.id || "",
-          rows: [row],
-        }),
-      });
-    } catch (err) {
-      console.error("Gagal sinkronisasi WO ke Google Sheet:", err);
-      if (popup) popup.focus();
-    } finally {
-      setIsOpeningSheet(false);
-    }
-  };
 
   const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
     await new Promise((r) => setTimeout(r, 140));
@@ -752,6 +729,625 @@ export default function FormPreviewModal({
     return canvas;
   };
 
+  const handleDownloadExcel = async () => {
+    setIsExportingExcel(true);
+    try {
+      const saved = loadSavedPreviewState(ticket.id) || {};
+      const activeSignatures = {
+        ...(ticket?.signatures || {}),
+        ...(saved?.signatures || {}),
+        ...signatures,
+      };
+      const activeMetas = {
+        ...(ticket?.approvalMetas || {}),
+        ...(saved?.approvalMetas || {}),
+        ...approvalMetas,
+      };
+      const activeEngNames = {
+        admin: engNames.admin ?? saved?.engNames?.admin ?? ticket?.engAdmin ?? "",
+        supervisor:
+          engNames.supervisor ??
+          saved?.engNames?.supervisor ??
+          ticket?.engSupervisor ??
+          defaultEngSpv,
+        chief:
+          engNames.chief ??
+          saved?.engNames?.chief ??
+          ticket?.engChief ??
+          defaultEngChief,
+        managerHrd:
+          engNames.managerHrd ??
+          saved?.engNames?.managerHrd ??
+          ticket?.engManagerHrd ??
+          defaultEngHrd,
+        presidentDirector:
+          engNames.presidentDirector ??
+          saved?.engNames?.presidentDirector ??
+          ticket?.engPresidentDirector ??
+          defaultPresDir,
+      };
+      const activeNote =
+        signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
+
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("Work Order", {
+        views: [{ showGridLines: true }],
+        pageSetup: {
+          paperSize: 9,
+          orientation: "portrait",
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 1,
+          margins: {
+            left: 0.25,
+            right: 0.25,
+            top: 0.25,
+            bottom: 0.25,
+            header: 0.1,
+            footer: 0.1,
+          },
+        },
+      });
+
+      ws.columns = [
+        { width: 12 },
+        { width: 20 },
+        { width: 16 },
+        { width: 16 },
+        { width: 16 },
+        { width: 16 },
+        { width: 18 },
+        { width: 20 },
+      ];
+
+      const thinBorder = {
+        top: { style: "thin", color: { argb: "FF000000" } },
+        left: { style: "thin", color: { argb: "FF000000" } },
+        bottom: { style: "thin", color: { argb: "FF000000" } },
+        right: { style: "thin", color: { argb: "FF000000" } },
+      };
+
+      const softGreenFill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFD1FAE5" },
+      };
+
+      const softSlateFill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFF1F5F9" },
+      };
+
+      const styleRange = (r1, c1, r2, c2, opts = {}) => {
+        for (let r = r1; r <= r2; r++) {
+          for (let c = c1; c <= c2; c++) {
+            const cell = ws.getCell(r, c);
+            cell.border = thinBorder;
+            cell.font = {
+              name: "Arial",
+              size: opts.fontSize || 9.5,
+              bold: Boolean(opts.bold),
+              color: { argb: "FF000000" },
+            };
+            cell.alignment = {
+              vertical: opts.vertical || "middle",
+              horizontal: opts.horizontal || "left",
+              wrapText: opts.wrapText !== false,
+            };
+            if (opts.fill) {
+              cell.fill = opts.fill;
+            }
+          }
+        }
+      };
+
+      const hasCustomLogo =
+        settings?.brandSymbol === "custom" && settings?.customLogoDataUrl;
+
+      ws.getRow(1).height = 20;
+      ws.getRow(2).height = 20;
+      ws.getRow(3).height = 22;
+      ws.getRow(4).height = 21;
+
+      const col1WidthPx = (ws.getColumn(1).width || 12) * 7.5;
+      const col2WidthPx = (ws.getColumn(2).width || 20) * 7.5;
+      const mergedLogoWidthPx = col1WidthPx + col2WidthPx;
+      const row1To3HeightPx = ((20 + 20 + 22) * 96) / 72;
+
+      const logoDims = hasCustomLogo
+        ? await getImageDimensionsFromDataUrl(settings.customLogoDataUrl)
+        : null;
+
+      ws.mergeCells("A1:B3");
+      ws.getCell("A1").value = hasCustomLogo
+        ? `\n\n\n${companyName}`
+        : companyName;
+      styleRange(1, 1, 3, 2, {
+        bold: true,
+        fontSize: 9.5,
+        horizontal: "center",
+        vertical: hasCustomLogo ? "bottom" : "middle",
+      });
+
+      if (hasCustomLogo) {
+        const maxLogoW = mergedLogoWidthPx * 0.72;
+        const maxLogoH = row1To3HeightPx * 0.56;
+        const aspect =
+          logoDims?.width && logoDims?.height
+            ? logoDims.width / logoDims.height
+            : 2.3;
+        let fitW = maxLogoW;
+        let fitH = fitW / aspect;
+        if (fitH > maxLogoH) {
+          fitH = maxLogoH;
+          fitW = fitH * aspect;
+        }
+        const centerOffsetPx = Math.max(0, (mergedLogoWidthPx - fitW) / 2);
+        const offsetXRatio = Math.min(0.95, centerOffsetPx / col1WidthPx);
+
+        addBase64ImageToExcel(
+          wb,
+          ws,
+          settings.customLogoDataUrl,
+          1,
+          1,
+          fitW,
+          fitH,
+          offsetXRatio,
+          0.18,
+          logoDims,
+        );
+      }
+
+      ws.mergeCells("C1:F1");
+      ws.getCell("C1").value = "FORMULIR/양식";
+      styleRange(1, 3, 1, 6, { bold: true, fontSize: 10, horizontal: "center" });
+
+      ws.getCell("G1").value = "No. Dokumen";
+      ws.getCell("H1").value = `: ${docNumber}`;
+      styleRange(1, 7, 1, 8, { bold: true, fontSize: 9 });
+
+      ws.mergeCells("C2:F3");
+      ws.getCell("C2").value = "SURAT PERMINTAAN PEKERJAAN/작업 의뢰서";
+      styleRange(2, 3, 3, 6, {
+        bold: true,
+        fontSize: 11,
+        horizontal: "center",
+        vertical: "middle",
+      });
+
+      ws.getCell("G2").value = "Tanggal Terbit";
+      ws.getCell("H2").value = `: ${issueDate}`;
+      styleRange(2, 7, 2, 8, { fontSize: 9 });
+
+      ws.getCell("G3").value = "No. Revisi";
+      ws.getCell("H3").value = `: ${revision}`;
+      styleRange(3, 7, 3, 8, { fontSize: 9 });
+
+      ws.mergeCells("A4:B4");
+      ws.getCell("A4").value = `No. Form: ${ticket.id || ""}`;
+      styleRange(4, 1, 4, 2, { bold: true, fontSize: 9 });
+
+      ws.mergeCells("C4:F4");
+      ws.getCell("C4").value =
+        `Kategori: ${ticket.category || ""} · Lokasi: ${ticket.lineLocation || "-"}`;
+      styleRange(4, 3, 4, 6, { fontSize: 9, horizontal: "right" });
+
+      ws.getCell("G4").value = "Halaman";
+      ws.getCell("H4").value = `: ${pageLabel}`;
+      styleRange(4, 7, 4, 8, { fontSize: 9 });
+
+      let r = 5;
+      const identities = [
+        ["Name/성명", ticket.requesterName || ""],
+        ["NIP/사번", ticket.requesterNip || ""],
+        ["Departement/부서", cleanDepartment],
+        ["Section과 / 섹션", ticket.section || ticket.lineLocation || ""],
+        ["Request Date/신청일", ticket.requestDate || ticket.createdAt || ""],
+      ];
+
+      const jobTypes = [
+        { label: "Repair/수리", key: "Repair" },
+        { label: "Remove & Install/제거 및 설치", key: "Remove & Install" },
+        { label: "Service/서비스 / 점검", key: "Service" },
+        { label: "Trouble/장애 / 문제", key: "Trouble" },
+      ];
+
+      ws.mergeCells(r, 5, r, 8);
+      ws.getCell(r, 5).value = "Jenis Pekerjaan/작업 유형";
+      styleRange(r, 5, r, 8, {
+        bold: true,
+        horizontal: "center",
+        fill: softSlateFill,
+      });
+
+      for (let i = 0; i < identities.length; i++) {
+        const curRow = r + i;
+        ws.mergeCells(curRow, 1, curRow, 2);
+        ws.getCell(curRow, 1).value = identities[i][0];
+        ws.mergeCells(curRow, 3, curRow, 4);
+        ws.getCell(curRow, 3).value = `: ${identities[i][1]}`;
+        styleRange(curRow, 1, curRow, 4, {
+          bold: i === 2,
+          fontSize: 9,
+          vertical: "middle",
+        });
+
+        if (i < jobTypes.length) {
+          const jtRow = curRow + 1;
+          const checked = ticket.jobType === jobTypes[i].key ? "✓" : "";
+          ws.getCell(jtRow, 5).value = checked;
+          ws.mergeCells(jtRow, 6, jtRow, 8);
+          ws.getCell(jtRow, 6).value = jobTypes[i].label;
+          styleRange(jtRow, 5, jtRow, 8, { fontSize: 9 });
+          ws.getCell(jtRow, 5).alignment = {
+            vertical: "middle",
+            horizontal: "center",
+          };
+          ws.getCell(jtRow, 5).font = { name: "Arial", size: 9, bold: true };
+        }
+        ws.getRow(curRow).height = 18;
+      }
+      ws.getRow(r + identities.length).height = 18;
+
+      r = r + identities.length + 1;
+      ws.mergeCells(r, 1, r, 8);
+      ws.getCell(r, 1).value = "Departement yang meminta :/요청 부서 :";
+      ws.getCell(r, 1).font = { name: "Arial", size: 9, bold: true };
+      ws.getRow(r).height = 16;
+
+      r += 1;
+      const reqHeaders = [
+        "Request By/요청자",
+        "SUPERVISOR",
+        "CHIEF",
+        "MANAGER",
+        "GM",
+      ];
+      const reqNames = [
+        activeMetas.req_by?.signerName || ticket.requesterName || "",
+        activeMetas.req_spv?.signerName || ticket.reqSupervisor || "",
+        activeMetas.req_chief?.signerName || ticket.reqChief || "",
+        activeMetas.req_mgr?.signerName || ticket.reqManager || "",
+        activeMetas.req_gm?.signerName || ticket.reqGm || "",
+      ];
+      const reqSigKeys = ["req_by", "req_spv", "req_chief", "req_mgr", "req_gm"];
+      const spans8 = [
+        [1, 1],
+        [2, 3],
+        [4, 5],
+        [6, 7],
+        [8, 8],
+      ];
+
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        ws.getCell(r, s).value = reqHeaders[idx];
+        styleRange(r, s, r, e, {
+          bold: true,
+          fontSize: 9,
+          horizontal: "center",
+          fill: softGreenFill,
+        });
+      });
+      ws.getRow(r).height = 20;
+
+      r += 1;
+      const reqSigRow = r;
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        styleRange(r, s, r, e, { horizontal: "center" });
+        const sig = activeSignatures[reqSigKeys[idx]];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, reqSigRow, 100, 38);
+        } else if (activeMetas[reqSigKeys[idx]]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[reqSigKeys[idx]].stampId || "E-SIGN"})`;
+        }
+      });
+      ws.getRow(r).height = 38;
+
+      r += 1;
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        ws.getCell(r, s).value = reqNames[idx];
+        styleRange(r, s, r, e, { horizontal: "center", fontSize: 9 });
+      });
+      ws.getRow(r).height = 17;
+
+      r += 1;
+      ws.mergeCells(r, 1, r, 8);
+      ws.getCell(r, 1).value = "Departement yang mengerjalan : /작업 부서 :";
+      ws.getCell(r, 1).font = { name: "Arial", size: 9, bold: true };
+      ws.getRow(r).height = 16;
+
+      r += 1;
+      const engHeaders = [
+        "Admin",
+        "SUPERVISOR",
+        "CHIEF",
+        "MANAGER HRD",
+        "PRESIDENT DIRECTOR",
+      ];
+      const engNameValues = [
+        activeEngNames.admin,
+        activeEngNames.supervisor,
+        activeEngNames.chief,
+        activeEngNames.managerHrd,
+        activeEngNames.presidentDirector,
+      ];
+      const engSigKeys = [
+        "eng_admin",
+        "eng_spv",
+        "eng_chief",
+        "eng_hrd",
+        "eng_presdir",
+      ];
+
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        ws.getCell(r, s).value = engHeaders[idx];
+        styleRange(r, s, r, e, {
+          bold: true,
+          fontSize: 9,
+          horizontal: "center",
+          fill: softGreenFill,
+        });
+      });
+      ws.getRow(r).height = 20;
+
+      r += 1;
+      const engSigRow = r;
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        styleRange(r, s, r, e, { horizontal: "center" });
+        const sig = activeSignatures[engSigKeys[idx]];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, engSigRow, 100, 38);
+        } else if (activeMetas[engSigKeys[idx]]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[engSigKeys[idx]].stampId || "E-SIGN"})`;
+        }
+      });
+      ws.getRow(r).height = 38;
+
+      r += 1;
+      spans8.forEach(([s, e], idx) => {
+        if (s !== e) ws.mergeCells(r, s, r, e);
+        ws.getCell(r, s).value = engNameValues[idx];
+        styleRange(r, s, r, e, {
+          horizontal: "center",
+          fontSize: 9,
+          bold: idx === 4,
+        });
+      });
+      ws.getRow(r).height = 17;
+
+      r += 1;
+      ws.mergeCells(r, 1, r, 4);
+      ws.getCell(r, 1).value = "Description/Photo/Layout/설명 / 사진 / 배치도";
+      styleRange(r, 1, r, 4, {
+        bold: true,
+        fontSize: 9,
+        horizontal: "center",
+        fill: softSlateFill,
+      });
+
+      ws.mergeCells(r, 5, r, 8);
+      ws.getCell(r, 5).value = "Uraian Pekerjaan & Penerima";
+      styleRange(r, 5, r, 8, {
+        bold: true,
+        fontSize: 9,
+        horizontal: "center",
+        fill: softSlateFill,
+      });
+      ws.getRow(r).height = 18;
+
+      r += 1;
+      const detailRow = r;
+      ws.mergeCells(detailRow, 1, detailRow, 4);
+      ws.getCell(detailRow, 1).value = ticket.photoDataUrl
+        ? ""
+        : ticket.layoutNote || "";
+      styleRange(detailRow, 1, detailRow, 4, { fontSize: 9, vertical: "top" });
+      if (ticket.photoDataUrl) {
+        addBase64ImageToExcel(
+          wb,
+          ws,
+          ticket.photoDataUrl,
+          1,
+          detailRow,
+          200,
+          52,
+        );
+      }
+
+      const execText =
+        ticket.executorType === "Team Engineer"
+          ? "[✓] Team Engineer   [ ] Vendor"
+          : ticket.executorType === "Vendor"
+            ? "[ ] Team Engineer   [✓] Vendor"
+            : "[ ] Team Engineer   [ ] Vendor";
+      const descText = [
+        ticket.description || "",
+        `Status: ${ticket.status || "-"} | Prioritas: ${ticket.priority || "-"}`,
+        `Penerima: ${ticket.receiverName || ticket.assignedPic || "-"} | Tgl/Jam: ${ticket.receivedDate || "-"} ${ticket.receivedTime || ""}`,
+        `Pelaksana: ${execText}`,
+        activeNote ? `Catatan: ${activeNote}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      ws.mergeCells(detailRow, 5, detailRow, 8);
+      ws.getCell(detailRow, 5).value = descText;
+      styleRange(detailRow, 5, detailRow, 8, { fontSize: 9, vertical: "top" });
+      ws.getRow(detailRow).height = 64;
+
+      r += 1;
+      ws.mergeCells(r, 1, r, 8);
+      ws.getCell(r, 1).value = "Man Power Team Engineer / 엔지니어 투입 인원";
+      styleRange(r, 1, r, 8, {
+        bold: true,
+        fontSize: 9,
+        horizontal: "center",
+        fill: softSlateFill,
+      });
+      ws.getRow(r).height = 18;
+
+      r += 1;
+      const mpHeaders = [
+        "No",
+        "Nama / 성명",
+        "NIP / 사번",
+        "Tanggal / 일자",
+        "Mulai",
+        "Selesai",
+        "Total Jam",
+        "Paraf / 서명",
+      ];
+      mpHeaders.forEach((h, idx) => {
+        ws.getCell(r, idx + 1).value = h;
+      });
+      styleRange(r, 1, r, 8, { bold: true, fontSize: 9, horizontal: "center" });
+      ws.getRow(r).height = 18;
+
+      manPowerRows.forEach((row, idx) => {
+        r += 1;
+        const vals = [
+          idx + 1,
+          row.name || "",
+          row.nip || "",
+          row.date || "",
+          row.startTime || "",
+          row.endTime || "",
+          row.total || "",
+          row.sign || "",
+        ];
+        vals.forEach((v, cIdx) => {
+          ws.getCell(r, cIdx + 1).value = v;
+        });
+        styleRange(r, 1, r, 8, { fontSize: 9 });
+        [1, 5, 6, 7, 8].forEach((colIdx) => {
+          ws.getCell(r, colIdx).alignment = {
+            vertical: "middle",
+            horizontal: "center",
+          };
+        });
+        ws.getRow(r).height = 16;
+      });
+
+      r += 1;
+      ws.mergeCells(r, 1, r, 8);
+      ws.getCell(r, 1).value = "Material yang terpakai/사용 자재 / 소모품";
+      styleRange(r, 1, r, 8, {
+        bold: true,
+        fontSize: 9,
+        horizontal: "center",
+        fill: softSlateFill,
+      });
+      ws.getRow(r).height = 18;
+
+      r += 1;
+      ws.getCell(r, 1).value = "No/번호";
+      ws.getCell(r, 2).value = "Material/자재명";
+      ws.getCell(r, 3).value = "Qty/수량";
+      ws.getCell(r, 4).value = "Unit/단위";
+      ws.mergeCells(r, 5, r, 6);
+      ws.getCell(r, 5).value = "Description/설명";
+      ws.getCell(r, 7).value = "Remark/비고";
+      ws.getCell(r, 8).value = "Paraf Warehouse/창고 확인 서명";
+      styleRange(r, 1, r, 8, {
+        bold: true,
+        fontSize: 8.5,
+        horizontal: "center",
+      });
+      ws.getRow(r).height = 20;
+
+      materialRows.forEach((mat, idx) => {
+        r += 1;
+        ws.getCell(r, 1).value = idx + 1;
+        ws.getCell(r, 2).value = mat.name || "";
+        ws.getCell(r, 3).value = mat.qty || "";
+        ws.getCell(r, 4).value = mat.unit || "";
+        ws.mergeCells(r, 5, r, 6);
+        ws.getCell(r, 5).value = mat.description || "";
+        ws.getCell(r, 7).value = mat.remark || "";
+        ws.getCell(r, 8).value = mat.whSign || "";
+
+        styleRange(r, 1, r, 8, { fontSize: 9 });
+        [1, 3, 4, 8].forEach((colIdx) => {
+          ws.getCell(r, colIdx).alignment = {
+            vertical: "middle",
+            horizontal: "center",
+          };
+        });
+        ws.getRow(r).height = 16;
+      });
+
+      r += 1;
+      ws.mergeCells(r, 1, r, 8);
+      ws.getCell(r, 1).value =
+        "Diisi Apabila Dikerjakan Oleh Team Vendor/외부 업체(벤더)가 작업한 경우 작성";
+      styleRange(r, 1, r, 8, {
+        bold: true,
+        fontSize: 9,
+        horizontal: "center",
+        fill: softGreenFill,
+      });
+      ws.getRow(r).height = 18;
+
+      r += 1;
+      const vendorSigRow = r;
+      const vendorSpans = [
+        { s: 1, e: 2, key: "vendor_sec" },
+        { s: 3, e: 5, key: "vendor_proj" },
+        { s: 6, e: 8, key: "vendor_pic" },
+      ];
+      vendorSpans.forEach(({ s, e, key }) => {
+        ws.mergeCells(r, s, r, e);
+        styleRange(r, s, r, e, { horizontal: "center" });
+        const sig = activeSignatures[key];
+        if (sig && sig.startsWith("data:image/")) {
+          addBase64ImageToExcel(wb, ws, sig, s, vendorSigRow, 120, 40);
+        } else if (activeMetas[key]) {
+          ws.getCell(r, s).value =
+            `APPROVED (${activeMetas[key].stampId || "E-SIGN"})`;
+        }
+      });
+      ws.getRow(r).height = 42;
+
+      r += 1;
+      const vendorLabels = [
+        `Section Head${ticket.vendorSectionHead ? ` (${ticket.vendorSectionHead})` : ""}`,
+        `Project Section head${ticket.vendorProjectHead ? ` (${ticket.vendorProjectHead})` : ""}`,
+        `Vendor${ticket.vendorName ? ` (${ticket.vendorName})` : ""}`,
+      ];
+      vendorSpans.forEach(({ s, e }, idx) => {
+        ws.mergeCells(r, s, r, e);
+        ws.getCell(r, s).value = vendorLabels[idx];
+        styleRange(r, s, r, e, { bold: true, fontSize: 9, horizontal: "center" });
+      });
+      ws.getRow(r).height = 17;
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safeId = String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_");
+      a.href = url;
+      a.download = `WO_${safeId}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   const handleDownloadPdfDirect = async () => {
     const saved = loadSavedPreviewState(ticket.id);
     const persistedHash = computeSignaturesHash(saved?.signatures || {});
@@ -853,68 +1449,30 @@ export default function FormPreviewModal({
       const imgUrl = canvas.toDataURL("image/png");
       setPrintPreviewUrl(imgUrl);
 
-      const printFrame = document.createElement("iframe");
-      printFrame.style.position = "fixed";
-      printFrame.style.right = "0";
-      printFrame.style.bottom = "0";
-      printFrame.style.width = "0";
-      printFrame.style.height = "0";
-      printFrame.style.border = "0";
-      document.body.appendChild(printFrame);
-
-      const doc = printFrame.contentWindow?.document;
-      if (doc && printFrame.contentWindow) {
-        doc.open();
-        doc.write(`
-          <!doctype html>
-          <html>
-            <head>
-              <title>Work Order ${ticket.id || ""}</title>
-              <style>
-                @page { size: A4 portrait; margin: 5mm; }
-                html, body {
-                  margin: 0;
-                  padding: 0;
-                  width: 100%;
-                  height: 100%;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  background: #ffffff;
-                }
-                img {
-                  max-width: 196mm;
-                  max-height: 276mm;
-                  width: auto;
-                  height: auto;
-                  object-fit: contain;
-                  display: block;
-                }
-              </style>
-            </head>
-            <body><img src="${imgUrl}" alt="Work Order" /></body>
-          </html>
-        `);
-        doc.close();
-        printFrame.contentWindow.focus();
-        printFrame.contentWindow.print();
-        setTimeout(() => {
-          printFrame.remove();
-          setIsPreparingPrint(false);
-        }, 1200);
-      } else {
-        document.body.classList.add("wo-is-printing");
-        const cleanup = () => {
-          document.body.classList.remove("wo-is-printing");
-          window.removeEventListener("afterprint", cleanup);
-        };
-        window.addEventListener("afterprint", cleanup);
-        window.print();
-        setTimeout(() => {
-          cleanup();
-          setIsPreparingPrint(false);
-        }, 1000);
+      const imgEl = new Image();
+      imgEl.src = imgUrl;
+      if (imgEl.decode) {
+        await imgEl.decode().catch(() => {});
       }
+
+      document.body.classList.add("wo-is-printing");
+
+      const cleanup = () => {
+        document.body.classList.remove("wo-is-printing");
+        window.removeEventListener("afterprint", cleanup);
+      };
+      window.addEventListener("afterprint", cleanup);
+
+      await new Promise((r) => setTimeout(r, 140));
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.print();
+          setTimeout(() => {
+            cleanup();
+            setIsPreparingPrint(false);
+          }, 1000);
+        });
+      });
     } catch (err) {
       console.error("Gagal menyiapkan print:", err);
       document.body.classList.remove("wo-is-printing");
@@ -949,7 +1507,6 @@ export default function FormPreviewModal({
             max-height: 287mm !important;
             overflow: hidden !important;
           }
-          body.wo-is-printing #root,
           body.wo-is-printing > *:not(#wo-print-snapshot) {
             display: none !important;
           }
@@ -966,7 +1523,10 @@ export default function FormPreviewModal({
             padding: 0 !important;
             background: #ffffff !important;
             overflow: hidden !important;
-            z-index: 2147483647 !important;
+            page-break-before: avoid !important;
+            page-break-after: avoid !important;
+            break-before: avoid !important;
+            break-after: avoid !important;
           }
           #wo-print-snapshot img {
             display: block !important;
@@ -974,9 +1534,11 @@ export default function FormPreviewModal({
             width: auto !important;
             height: auto !important;
             max-width: 196mm !important;
-            max-height: 276mm !important;
+            max-height: 278mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
           }
         }
       `}</style>
@@ -1066,12 +1628,12 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={handleOpenInGoogleSheet}
-              disabled={isOpeningSheet}
+              onClick={handleDownloadExcel}
+              disabled={isExportingExcel}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
             >
-              <ExternalLink className="w-4 h-4" />
-              {isOpeningSheet ? "Membuka Sheet..." : "Buka di Google Sheet"}
+              <FileSpreadsheet className="w-4 h-4" />
+              {isExportingExcel ? "Membuat Excel..." : "Excel (.xlsx)"}
             </button>
 
             <button
@@ -1146,10 +1708,10 @@ export default function FormPreviewModal({
                   ) : null}
                   {formattedMissing.length > 0 ? (
                     <>
-                      Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
-                      SUPERVISOR–GM boleh manual) dan informasikan{" "}
-                      <strong>Team Engineering</strong> agar melengkapi data
-                      & TTD s/d <strong>Chief</strong>.{" "}
+                      Lengkapi TTD elektronik Peminta (s/d{" "}
+                      <strong>Supervisor</strong>; Chief–GM boleh manual) dan
+                      informasikan <strong>Team Engineering</strong> agar
+                      melengkapi data & TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
@@ -1355,7 +1917,7 @@ export default function FormPreviewModal({
                     Request By/요청자 *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    SUPERVISOR
+                    SUPERVISOR *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
                     CHIEF
