@@ -24,12 +24,6 @@ const DEFAULT_ENG_NAMES = {
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
 
-const WA_RECIPIENTS = [
-  { name: "Erwin Setiawan", role: "SUPERVISOR", phone: "6282310488207" },
-  { name: "Yuda Pamungkas", role: "CHIEF", phone: "6282270189045" },
-  { name: "Widya Januar Kurniawan", role: "MANAGER HRD", phone: "628993852929" },
-];
-
 const ALLOWED_DEPARTMENTS = [
   "Engineering",
   "HRDGA",
@@ -260,14 +254,13 @@ export default function FormPreviewModal({
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
   const [approvalMetas, setApprovalMetas] = useState({});
-  const [activeSigModal, setActiveSigModal] = useState(null);
+  const [activeSigModal, setActiveSigModal] = useState(null); // { key, label }
   const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
-  const [isClosingWithWa, setIsClosingWithWa] = useState(false);
   const [printPreviewUrl, setPrintPreviewUrl] = useState("");
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
@@ -378,6 +371,7 @@ export default function FormPreviewModal({
   const handleApplyFromModal = (modalPayload) => {
     const { slotKey, imageData } = modalPayload;
     const nextSignatures = { ...signatures };
+    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
     nextSignatures[slotKey] =
       imageData && imageData.startsWith("data:image/")
         ? imageData
@@ -531,100 +525,6 @@ export default function FormPreviewModal({
     );
   };
 
-  const buildWhatsappReminderMessage = () => {
-    const requester =
-      approvalMetas?.req_by?.signerName || ticket.requesterName || "-";
-    const section = ticket.section || ticket.lineLocation || "-";
-    const jobType = ticket.jobType || "Repair";
-    const desc = (ticket.description || "-").trim();
-    const note = (signedBy || "").trim();
-
-    return [
-      `*Notifikasi Request Work Order (${companyName})*`,
-      `No. Form: *${ticket.id || "-"}* (${docNumber})`,
-      `Peminta: *${requester}*`,
-      `Divisi / Dept: *${cleanDepartment}*`,
-      `Section / Lokasi: ${section}`,
-      `Jenis Pekerjaan: ${jobType}`,
-      `Permintaan: ${desc}`,
-      note ? `Catatan: ${note}` : null,
-      `Mohon konfirmasi & TTD/review form WO tersebut.`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  };
-
-  const sendWhatsappNotifications = async (message) => {
-    const webhookUrl = (
-      settings?.whatsappWebhookUrl ||
-      localStorage.getItem("wo_wa_webhook_url") ||
-      import.meta.env?.VITE_WA_WEBHOOK_URL ||
-      ""
-    ).trim();
-
-    const payload = {
-      action: "send_wo_whatsapp_reminder",
-      ticketId: ticket.id || "",
-      docNumber,
-      requesterName:
-        approvalMetas?.req_by?.signerName || ticket.requesterName || "",
-      department: cleanDepartment,
-      section: ticket.section || ticket.lineLocation || "",
-      jobType: ticket.jobType || "Repair",
-      description: ticket.description || "",
-      recipients: WA_RECIPIENTS,
-      message,
-    };
-
-    if (webhookUrl) {
-      await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      return { sentViaWebhook: true };
-    }
-
-    const first = WA_RECIPIENTS[0];
-    if (first?.phone) {
-      const waUrl = `https://wa.me/${first.phone}?text=${encodeURIComponent(message)}`;
-      window.open(waUrl, "_blank", "noopener,noreferrer");
-    }
-    return { sentViaWebhook: false };
-  };
-
-  const handleCloseAndNotify = async () => {
-    if (isClosingWithWa) return;
-    const hasAnySigned =
-      Object.keys(signatures || {}).length > 0 ||
-      Object.keys(approvalMetas || {}).length > 0;
-
-    if (!hasAnySigned) {
-      onClose?.();
-      return;
-    }
-
-    const confirmed = window.confirm(
-      `Konfirmasi TTD selesai untuk ${ticket.id} dan kirim notifikasi WhatsApp ke Erwin, Yuda, dan Widya Januar?`,
-    );
-    if (!confirmed) {
-      onClose?.();
-      return;
-    }
-
-    setIsClosingWithWa(true);
-    try {
-      verifyAndPersist(signatures, approvalMetas, engNames, signedBy);
-      const message = buildWhatsappReminderMessage();
-      await sendWhatsappNotifications(message);
-    } catch (err) {
-      console.error("Gagal mengirim notifikasi WhatsApp:", err);
-    } finally {
-      setIsClosingWithWa(false);
-      onClose?.();
-    }
-  };
-
   const manPowerRows = Array.from({ length: 5 }, (_, idx) => {
     const item = Array.isArray(ticket.manPowerLogs)
       ? ticket.manPowerLogs[idx]
@@ -735,6 +635,7 @@ export default function FormPreviewModal({
           }
         });
 
+        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
@@ -1506,62 +1407,11 @@ export default function FormPreviewModal({
       await new Promise((r) => setTimeout(r, 140));
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          const printFrame = document.createElement("iframe");
-          printFrame.style.position = "fixed";
-          printFrame.style.right = "0";
-          printFrame.style.bottom = "0";
-          printFrame.style.width = "0";
-          printFrame.style.height = "0";
-          printFrame.style.border = "0";
-          document.body.appendChild(printFrame);
-
-          const doc = printFrame.contentWindow?.document;
-          if (doc && printFrame.contentWindow) {
-            doc.open();
-            doc.write(`
-              <!doctype html>
-              <html>
-                <head>
-                  <title>Work Order ${ticket.id || ""}</title>
-                  <style>
-                    @page { size: A4 portrait; margin: 5mm; }
-                    html, body {
-                      margin: 0;
-                      padding: 0;
-                      width: 100%;
-                      height: 100%;
-                      display: flex;
-                      align-items: center;
-                      justify-content: center;
-                      background: #ffffff;
-                    }
-                    img {
-                      max-width: 196mm;
-                      max-height: 276mm;
-                      width: auto;
-                      height: auto;
-                      object-fit: contain;
-                    }
-                  </style>
-                </head>
-                <body><img src="${imgUrl}" alt="Work Order" /></body>
-              </html>
-            `);
-            doc.close();
-            printFrame.contentWindow.focus();
-            printFrame.contentWindow.print();
-            setTimeout(() => {
-              printFrame.remove();
-              cleanup();
-              setIsPreparingPrint(false);
-            }, 1200);
-          } else {
-            window.print();
-            setTimeout(() => {
-              cleanup();
-              setIsPreparingPrint(false);
-            }, 1000);
-          }
+          window.print();
+          setTimeout(() => {
+            cleanup();
+            setIsPreparingPrint(false);
+          }, 1000);
         });
       });
     } catch (err) {
@@ -1588,50 +1438,48 @@ export default function FormPreviewModal({
           * {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
-            box-sizing: border-box !important;
           }
           html, body {
             background: #ffffff !important;
             margin: 0 !important;
             padding: 0 !important;
-            width: 210mm !important;
-            min-width: 0 !important;
-            max-width: 210mm !important;
-            height: 297mm !important;
+            width: 100% !important;
+            height: 100% !important;
+            max-height: 287mm !important;
             overflow: hidden !important;
           }
-          body.wo-is-printing #root,
           body.wo-is-printing > *:not(#wo-print-snapshot) {
             display: none !important;
           }
-          body.wo-is-printing #wo-print-snapshot {
+          #wo-print-snapshot {
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
             position: fixed !important;
-            top: 0 !important;
-            left: 0 !important;
-            right: 0 !important;
-            bottom: 0 !important;
-            width: 100vw !important;
-            height: 100vh !important;
+            inset: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            max-height: 287mm !important;
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
-            z-index: 2147483647 !important;
             overflow: hidden !important;
+            page-break-before: avoid !important;
+            page-break-after: avoid !important;
+            break-before: avoid !important;
+            break-after: avoid !important;
           }
-          body.wo-is-printing #wo-print-snapshot img {
+          #wo-print-snapshot img {
             display: block !important;
             opacity: 1 !important;
             width: auto !important;
             height: auto !important;
             max-width: 196mm !important;
-            max-height: 276mm !important;
+            max-height: 278mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
-            border: none !important;
-            box-shadow: none !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
           }
         }
       `}</style>
@@ -1647,6 +1495,7 @@ export default function FormPreviewModal({
           document.body,
         )}
 
+      {/* Jendela Khusus Signature Studio */}
       <SignatureModal
         isOpen={Boolean(activeSigModal)}
         onClose={() => setActiveSigModal(null)}
@@ -1660,6 +1509,7 @@ export default function FormPreviewModal({
       />
 
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+        {/* Toolbar Preview */}
         <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
@@ -1773,16 +1623,15 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={handleCloseAndNotify}
-              disabled={isClosingWithWa}
-              title="Konfirmasi selesai TTD & kirim notifikasi WhatsApp"
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-slate-200 cursor-pointer"
+              onClick={onClose}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
+        {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
@@ -1805,8 +1654,8 @@ export default function FormPreviewModal({
                     <>
                       Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
                       SUPERVISOR–GM boleh manual) dan informasikan{" "}
-                      <strong>Team Engineering</strong> agar melengkapi data
-                      & TTD s/d <strong>Chief</strong>.{" "}
+                      <strong>Team Engineering</strong> agar melengkapi data &
+                      TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
@@ -1832,11 +1681,13 @@ export default function FormPreviewModal({
           />
         </div>
 
+        {/* Lembar Form */}
         <div className="wo-sheet-scroll p-3 sm:p-6 overflow-x-auto bg-slate-100/70">
           <div
             ref={printAreaRef}
             className="wo-sheet min-w-[780px] mx-auto bg-white text-black border-2 border-black p-3 text-[10px] leading-snug"
           >
+            {/* 1. KOP STANDAR IATF */}
             <table className="w-full border-collapse border border-black mb-2">
               <tbody>
                 <tr>
@@ -1904,6 +1755,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 2. IDENTITAS PEMOHON & JENIS PEKERJAAN */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <tbody>
                 <tr>
@@ -2002,6 +1854,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 3. TTD YANG MEMINTA */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -2070,6 +1923,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
@@ -2175,6 +2029,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 4. URAIAN PEKERJAAN & FOTO / LAYOUT */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2213,6 +2068,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 5A. MAN POWER */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2280,6 +2136,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 5B. MATERIAL TERPAKAI */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2343,6 +2200,7 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
+            {/* 6. BLOK KHUSUS DIKERJAKAN OLEH VENDOR */}
             <table className="w-full border-collapse border border-black text-[9.5px]">
               <tbody>
                 <tr className="bg-emerald-100/80">
