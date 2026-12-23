@@ -885,6 +885,15 @@ export default function FormPreviewModal({
           }
         });
 
+        clonedDoc.querySelectorAll(".wo-tickbox svg").forEach((svgEl) => {
+          svgEl.setAttribute("width", "11");
+          svgEl.setAttribute("height", "11");
+          svgEl.style.width = "11px";
+          svgEl.style.height = "11px";
+          svgEl.style.maxWidth = "11px";
+          svgEl.style.maxHeight = "11px";
+        });
+
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
@@ -947,38 +956,11 @@ export default function FormPreviewModal({
     return canvas;
   };
 
-  const handlePrintDirect = async () => {
-    const saved = loadSavedPreviewState(ticket.id);
-    const persistedHash = computeSignaturesHash(saved?.signatures || {});
-    const isActuallySaved =
-      currentSigHash !== "" &&
-      savedSigHash !== "" &&
-      savedSigHash === currentSigHash &&
-      persistedHash === currentSigHash;
-
-    if (missingRequirements.length > 0 || !isActuallySaved) {
-      showApprovalBlockedAlert("dicetak");
-      return;
-    }
-
-    const sheetEl = printAreaRef.current;
-    if (!sheetEl) return;
-
-    const latestSignatures = {
-      ...(saved?.signatures || {}),
-      ...signatures,
-    };
-
-    setIsPreparingPrint(true);
-    try {
-      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
-      const imgUrl = canvas.toDataURL("image/png");
-      setPrintPreviewUrl(imgUrl);
-
-      const printTab = window.open("", "_blank");
-      if (printTab) {
-        printTab.document.open();
-        printTab.document.write(`<!doctype html>
+  const openPrintTabWithImage = (imgUrl) => {
+    const printTab = window.open("", "_blank");
+    if (!printTab) return false;
+    printTab.document.open();
+    printTab.document.write(`<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -1033,8 +1015,39 @@ export default function FormPreviewModal({
     </script>
   </body>
 </html>`);
-        printTab.document.close();
-      } else {
+    printTab.document.close();
+    return true;
+  };
+
+  const handlePrintDirect = async () => {
+    const saved = loadSavedPreviewState(ticket.id);
+    const persistedHash = computeSignaturesHash(saved?.signatures || {});
+    const isActuallySaved =
+      currentSigHash !== "" &&
+      savedSigHash !== "" &&
+      savedSigHash === currentSigHash &&
+      persistedHash === currentSigHash;
+
+    if (missingRequirements.length > 0 || !isActuallySaved) {
+      showApprovalBlockedAlert("dicetak");
+      return;
+    }
+
+    const sheetEl = printAreaRef.current;
+    if (!sheetEl) return;
+
+    const latestSignatures = {
+      ...(saved?.signatures || {}),
+      ...signatures,
+    };
+
+    setIsPreparingPrint(true);
+    try {
+      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
+      const imgUrl = canvas.toDataURL("image/png");
+      setPrintPreviewUrl(imgUrl);
+
+      if (!openPrintTabWithImage(imgUrl)) {
         document.body.classList.add("wo-is-printing");
         const cleanup = () => {
           document.body.classList.remove("wo-is-printing");
@@ -1046,13 +1059,19 @@ export default function FormPreviewModal({
         setTimeout(cleanup, 1000);
       }
     } catch (err) {
-      console.error(
-        "Gagal menyiapkan snapshot print, fallback ke tab cetak HTML:",
-        err,
-      );
+      console.error("Gagal menyiapkan snapshot print:", err);
       const printTab = window.open("", "_blank");
-      if (printTab && sheetEl) {
-        const clonedHtml = sheetEl.outerHTML;
+      if (printTab) {
+        const cloned = sheetEl.cloneNode(true);
+        cloned.querySelectorAll(".no-print, button").forEach((el) => el.remove());
+        cloned.querySelectorAll("svg").forEach((svg) => {
+          if (!svg.closest("[data-sig-key]")) {
+            svg.setAttribute("width", "12");
+            svg.setAttribute("height", "12");
+            svg.style.width = "12px";
+            svg.style.height = "12px";
+          }
+        });
         printTab.document.open();
         printTab.document.write(`<!doctype html>
 <html>
@@ -1062,13 +1081,13 @@ export default function FormPreviewModal({
     <style>
       @page { size: A4 portrait; margin: 4mm; }
       * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      body { margin: 0; padding: 0; background: #fff; font-family: Arial, sans-serif; }
-      .no-print, button { display: none !important; }
-      .wo-sheet { width: 100% !important; min-width: 0 !important; }
-      table { width: 100%; border-collapse: collapse; }
+      body { margin: 0; padding: 0; background: #fff; font-family: Arial, sans-serif; font-size: 9.5px; }
+      table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+      th, td { border: 1px solid #000; padding: 3px 5px; }
+      .wo-tickbox { display: inline-flex; width: 14px; height: 14px; border: 1px solid #000; align-items: center; justify-content: center; vertical-align: middle; }
     </style>
   </head>
-  <body>${clonedHtml}<script>setTimeout(() => { window.print(); }, 200);</script></body>
+  <body>${cloned.outerHTML}<script>setTimeout(() => { window.print(); }, 200);</script></body>
 </html>`);
         printTab.document.close();
       }
