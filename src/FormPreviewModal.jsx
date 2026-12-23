@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   X,
   Printer,
-  Download,
   PenTool,
   Eraser,
   ExternalLink,
@@ -12,7 +11,6 @@ import {
   AlertCircle,
 } from "lucide-react";
 import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
 import SignatureModal, { ApprovalBadgeRenderer } from "./SignatureModal";
 
 const DEFAULT_ENG_NAMES = {
@@ -22,6 +20,12 @@ const DEFAULT_ENG_NAMES = {
   managerHrd: "Widya Januar Kurniawan",
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
+
+const WA_RECIPIENTS = [
+  { name: "Erwin Setiawan", role: "SUPERVISOR", phone: "6282310488207" },
+  { name: "Yuda Pamungkas", role: "CHIEF", phone: "6282270189045" },
+  { name: "Widya Januar Kurniawan", role: "MANAGER HRD", phone: "628993852929" },
+];
 
 const DEFAULT_GOOGLE_SHEET_URL =
   "https://docs.google.com/spreadsheets/d/1Ov1_s0yP6eDCQefVrk42T3VYK-rJlqZhA9vc-wKBCUo/edit";
@@ -219,14 +223,14 @@ export default function FormPreviewModal({
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
   const [approvalMetas, setApprovalMetas] = useState({});
-  const [activeSigModal, setActiveSigModal] = useState(null); // { key, label }
+  const [activeSigModal, setActiveSigModal] = useState(null);
   const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
   const [sheetStatus, setSheetStatus] = useState("");
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isOpeningSheet, setIsOpeningSheet] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
+  const [isClosingWithWa, setIsClosingWithWa] = useState(false);
   const [printPreviewUrl, setPrintPreviewUrl] = useState("");
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
@@ -338,7 +342,6 @@ export default function FormPreviewModal({
   const handleApplyFromModal = (modalPayload) => {
     const { slotKey, imageData } = modalPayload;
     const nextSignatures = { ...signatures };
-    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
     nextSignatures[slotKey] =
       imageData && imageData.startsWith("data:image/")
         ? imageData
@@ -525,144 +528,99 @@ export default function FormPreviewModal({
     );
   });
 
-  const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
-    await new Promise((r) => setTimeout(r, 140));
+  const buildWhatsappReminderMessage = () => {
+    const requester =
+      approvalMetas?.req_by?.signerName || ticket.requesterName || "-";
+    const section = ticket.section || ticket.lineLocation || "-";
+    const jobType = ticket.jobType || "Repair";
+    const desc = (ticket.description || "-").trim();
+    const note = (signedBy || "").trim();
 
-    if (document.fonts && document.fonts.ready) {
-      await document.fonts.ready;
-    }
+    return [
+      `*Notifikasi Request Work Order (${companyName})*`,
+      `No. Form: *${ticket.id || "-"}* (${docNumber})`,
+      `Peminta: *${requester}*`,
+      `Divisi / Dept: *${cleanDepartment}*`,
+      `Section / Lokasi: ${section}`,
+      `Jenis Pekerjaan: ${jobType}`,
+      `Permintaan: ${desc}`,
+      note ? `Catatan: ${note}` : null,
+      `Mohon konfirmasi & TTD/review form WO tersebut.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
 
-    const colorCtx = document.createElement("canvas").getContext("2d");
-    const colorFnRegex =
-      /(?:oklab|oklch|color-mix|lab|lch)\(\s*[^()]*(?:\([^()]*\)[^()]*)*\)/gi;
+  const sendWhatsappNotifications = async (message) => {
+    const webhookUrl = (
+      settings?.whatsappWebhookUrl ||
+      localStorage.getItem("wo_wa_webhook_url") ||
+      import.meta.env?.VITE_WA_WEBHOOK_URL ||
+      ""
+    ).trim();
 
-    const replaceModernColors = (cssText, fallback = "rgb(0, 0, 0)") => {
-      if (typeof cssText !== "string") return cssText;
-      return cssText.replace(colorFnRegex, (match) => {
-        try {
-          colorCtx.fillStyle = fallback;
-          colorCtx.fillStyle = match;
-          const res = colorCtx.fillStyle;
-          return colorFnRegex.test(res) ? fallback : res;
-        } catch {
-          return fallback;
-        }
-      });
+    const payload = {
+      action: "send_wo_whatsapp_reminder",
+      ticketId: ticket.id || "",
+      docNumber,
+      requesterName:
+        approvalMetas?.req_by?.signerName || ticket.requesterName || "",
+      department: cleanDepartment,
+      section: ticket.section || ticket.lineLocation || "",
+      jobType: ticket.jobType || "Repair",
+      description: ticket.description || "",
+      recipients: WA_RECIPIENTS,
+      message,
     };
 
-    const canvas = await html2canvas(sheetEl, {
-      scale: 2,
-      useCORS: true,
-      allowTaint: true,
-      backgroundColor: "#ffffff",
-      logging: false,
-      ignoreElements: (el) => el.classList?.contains("no-print"),
-      onclone: (clonedDoc) => {
-        clonedDoc.querySelectorAll("style").forEach((styleTag) => {
-          if (styleTag.textContent) {
-            styleTag.textContent = replaceModernColors(
-              styleTag.textContent,
-              "rgb(0, 0, 0)",
-            );
-          }
-        });
+    if (webhookUrl) {
+      await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return { sentViaWebhook: true };
+    }
 
-        clonedDoc
-          .querySelectorAll("link[rel='stylesheet']")
-          .forEach((linkTag) => {
-            try {
-              const sheet = Array.from(document.styleSheets).find(
-                (s) =>
-                  s.href &&
-                  linkTag.href &&
-                  s.href.includes(linkTag.getAttribute("href")),
-              );
-              if (sheet && sheet.cssRules) {
-                const rulesText = Array.from(sheet.cssRules)
-                  .map((rule) =>
-                    replaceModernColors(rule.cssText, "rgb(0, 0, 0)"),
-                  )
-                  .join("\n");
-                const cleanStyle = clonedDoc.createElement("style");
-                cleanStyle.textContent = rulesText;
-                linkTag.replaceWith(cleanStyle);
-              }
-            } catch {
-              // Abaikan stylesheet lintas origin
-            }
-          });
+    // Fallback bila webhook WA belum dikonfigurasi: buka wa.me untuk penerima pertama
+    const first = WA_RECIPIENTS[0];
+    if (first?.phone) {
+      const waUrl = `https://wa.me/${first.phone}?text=${encodeURIComponent(message)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+    }
+    return { sentViaWebhook: false };
+  };
 
-        clonedDoc.querySelectorAll("[style]").forEach((el) => {
-          const rawStyle = el.getAttribute("style");
-          if (rawStyle) {
-            el.setAttribute(
-              "style",
-              replaceModernColors(rawStyle, "rgb(0, 0, 0)"),
-            );
-          }
-        });
+  const handleCloseAndNotify = async () => {
+    if (isClosingWithWa) return;
+    const hasAnySigned =
+      Object.keys(signatures || {}).length > 0 ||
+      Object.keys(approvalMetas || {}).length > 0;
 
-        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
-        clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
-          const key = slotEl.getAttribute("data-sig-key");
-          const dataUrl = activeSignatures?.[key];
-          if (
-            !approvalMetas?.[key] &&
-            dataUrl &&
-            dataUrl.startsWith("data:image/")
-          ) {
-            slotEl.innerHTML = "";
-            const img = clonedDoc.createElement("img");
-            img.src = dataUrl;
-            img.alt = `TTD ${key}`;
-            img.style.width = "100%";
-            img.style.height = "100%";
-            img.style.objectFit = "contain";
-            img.style.display = "block";
-            slotEl.appendChild(img);
-          }
-        });
+    if (!hasAnySigned) {
+      onClose?.();
+      return;
+    }
 
-        clonedDoc.querySelectorAll(".wo-name-input").forEach((inputEl) => {
-          const span = clonedDoc.createElement("span");
-          span.textContent = inputEl.value || "";
-          span.style.display = "block";
-          span.style.textAlign = "center";
-          span.style.fontSize = "9px";
-          span.style.fontWeight =
-            inputEl.dataset.bold === "true" ? "600" : "500";
-          inputEl.replaceWith(span);
-        });
+    const confirmed = window.confirm(
+      `Konfirmasi TTD selesai untuk ${ticket.id} dan kirim notifikasi WhatsApp ke Erwin, Yuda, dan Widya Januar?`,
+    );
+    if (!confirmed) {
+      onClose?.();
+      return;
+    }
 
-        const clonedSheet = clonedDoc.querySelector(".wo-sheet");
-        if (clonedSheet) {
-          clonedSheet.classList.remove("leading-tight");
-          clonedSheet.style.width = "794px";
-          clonedSheet.style.minWidth = "794px";
-          clonedSheet.style.maxWidth = "794px";
-          clonedSheet.style.margin = "0 auto";
-          clonedSheet.style.backgroundColor = "#ffffff";
-          clonedSheet.style.color = "#000000";
-          clonedSheet.style.lineHeight = "1.35";
-
-          clonedSheet.querySelectorAll("[class*='emerald']").forEach((hdr) => {
-            hdr.style.backgroundColor = "#d1fae5";
-            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
-              hdr.style.color = "#000000";
-            }
-          });
-
-          clonedSheet.querySelectorAll("[class*='bg-slate']").forEach((hdr) => {
-            hdr.style.backgroundColor = "#f1f5f9";
-            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
-              hdr.style.color = "#000000";
-            }
-          });
-        }
-      },
-    });
-
-    return canvas;
+    setIsClosingWithWa(true);
+    try {
+      verifyAndPersist(signatures, approvalMetas, engNames, signedBy);
+      const message = buildWhatsappReminderMessage();
+      await sendWhatsappNotifications(message);
+    } catch (err) {
+      console.error("Gagal mengirim notifikasi WhatsApp:", err);
+    } finally {
+      setIsClosingWithWa(false);
+      onClose?.();
+    }
   };
 
   const handleOpenInGoogleSheet = async () => {
@@ -815,7 +773,7 @@ export default function FormPreviewModal({
           body: JSON.stringify({
             action: "upsert_wo_form",
             sheetName: `Form_${String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-            rekapSheetName: "Rekap WO",
+            rekapSheetName: "History Selesai",
             ticketId: ticket.id || "",
             formSnapshot,
             rows: [rekapRow],
@@ -849,74 +807,143 @@ export default function FormPreviewModal({
     }
   };
 
-  const handleDownloadPdfDirect = async () => {
-    const saved = loadSavedPreviewState(ticket.id);
-    const persistedHash = computeSignaturesHash(saved?.signatures || {});
-    const isActuallySaved =
-      currentSigHash !== "" &&
-      savedSigHash !== "" &&
-      savedSigHash === currentSigHash &&
-      persistedHash === currentSigHash;
+  const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
+    await new Promise((r) => setTimeout(r, 140));
 
-    if (missingRequirements.length > 0 || !isActuallySaved) {
-      showApprovalBlockedAlert("diunduh sebagai PDF");
-      return;
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
     }
 
-    const sheetEl = printAreaRef.current;
-    if (!sheetEl) return;
+    const colorCtx = document.createElement("canvas").getContext("2d");
+    const colorFnRegex =
+      /(?:oklab|oklch|color-mix|lab|lch)\(\s*[^()]*(?:\([^()]*\)[^()]*)*\)/gi;
 
-    const latestSignatures = {
-      ...(saved?.signatures || {}),
-      ...signatures,
+    const replaceModernColors = (cssText, fallback = "rgb(0, 0, 0)") => {
+      if (typeof cssText !== "string") return cssText;
+      return cssText.replace(colorFnRegex, (match) => {
+        try {
+          colorCtx.fillStyle = fallback;
+          colorCtx.fillStyle = match;
+          const res = colorCtx.fillStyle;
+          return colorFnRegex.test(res) ? fallback : res;
+        } catch {
+          return fallback;
+        }
+      });
     };
 
-    setIsExportingPdf(true);
-    try {
-      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
+    const canvas = await html2canvas(sheetEl, {
+      scale: 2,
+      useCORS: true,
+      allowTaint: true,
+      backgroundColor: "#ffffff",
+      logging: false,
+      ignoreElements: (el) => el.classList?.contains("no-print"),
+      onclone: (clonedDoc) => {
+        clonedDoc.querySelectorAll("style").forEach((styleTag) => {
+          if (styleTag.textContent) {
+            styleTag.textContent = replaceModernColors(
+              styleTag.textContent,
+              "rgb(0, 0, 0)",
+            );
+          }
+        });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 4;
-      const maxWidth = pageWidth - margin * 2;
-      const maxHeight = pageHeight - margin * 2;
+        clonedDoc
+          .querySelectorAll("link[rel='stylesheet']")
+          .forEach((linkTag) => {
+            try {
+              const sheet = Array.from(document.styleSheets).find(
+                (s) =>
+                  s.href &&
+                  linkTag.href &&
+                  s.href.includes(linkTag.getAttribute("href")),
+              );
+              if (sheet && sheet.cssRules) {
+                const rulesText = Array.from(sheet.cssRules)
+                  .map((rule) =>
+                    replaceModernColors(rule.cssText, "rgb(0, 0, 0)"),
+                  )
+                  .join("\n");
+                const cleanStyle = clonedDoc.createElement("style");
+                cleanStyle.textContent = rulesText;
+                linkTag.replaceWith(cleanStyle);
+              }
+            } catch {
+              // Abaikan stylesheet lintas origin
+            }
+          });
 
-      let renderWidth = maxWidth;
-      let renderHeight = (canvas.height * renderWidth) / canvas.width;
+        clonedDoc.querySelectorAll("[style]").forEach((el) => {
+          const rawStyle = el.getAttribute("style");
+          if (rawStyle) {
+            el.setAttribute(
+              "style",
+              replaceModernColors(rawStyle, "rgb(0, 0, 0)"),
+            );
+          }
+        });
 
-      if (renderHeight > maxHeight) {
-        renderHeight = maxHeight;
-        renderWidth = (canvas.width * renderHeight) / canvas.height;
-      }
+        clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
+          const key = slotEl.getAttribute("data-sig-key");
+          const dataUrl = activeSignatures?.[key];
+          if (
+            !approvalMetas?.[key] &&
+            dataUrl &&
+            dataUrl.startsWith("data:image/")
+          ) {
+            slotEl.innerHTML = "";
+            const img = clonedDoc.createElement("img");
+            img.src = dataUrl;
+            img.alt = `TTD ${key}`;
+            img.style.width = "100%";
+            img.style.height = "100%";
+            img.style.objectFit = "contain";
+            img.style.display = "block";
+            slotEl.appendChild(img);
+          }
+        });
 
-      const offsetX = Math.max(margin, (pageWidth - renderWidth) / 2);
-      const offsetY = Math.max(margin, (pageHeight - renderHeight) / 2);
+        clonedDoc.querySelectorAll(".wo-name-input").forEach((inputEl) => {
+          const span = clonedDoc.createElement("span");
+          span.textContent = inputEl.value || "";
+          span.style.display = "block";
+          span.style.textAlign = "center";
+          span.style.fontSize = "9px";
+          span.style.fontWeight =
+            inputEl.dataset.bold === "true" ? "600" : "500";
+          inputEl.replaceWith(span);
+        });
 
-      pdf.addImage(
-        imgData,
-        "PNG",
-        offsetX,
-        offsetY,
-        renderWidth,
-        renderHeight,
-        undefined,
-        "FAST",
-      );
+        const clonedSheet = clonedDoc.querySelector(".wo-sheet");
+        if (clonedSheet) {
+          clonedSheet.classList.remove("leading-tight");
+          clonedSheet.style.width = "794px";
+          clonedSheet.style.minWidth = "794px";
+          clonedSheet.style.maxWidth = "794px";
+          clonedSheet.style.margin = "0 auto";
+          clonedSheet.style.backgroundColor = "#ffffff";
+          clonedSheet.style.color = "#000000";
+          clonedSheet.style.lineHeight = "1.35";
 
-      const safeId = String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_");
-      pdf.save(`WO_${safeId}.pdf`);
-    } catch (err) {
-      console.error("Gagal export PDF:", err);
-      alert(`Gagal membuat PDF: ${err?.message || "Unknown error"}`);
-    } finally {
-      setIsExportingPdf(false);
-    }
+          clonedSheet.querySelectorAll("[class*='emerald']").forEach((hdr) => {
+            hdr.style.backgroundColor = "#d1fae5";
+            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
+              hdr.style.color = "#000000";
+            }
+          });
+
+          clonedSheet.querySelectorAll("[class*='bg-slate']").forEach((hdr) => {
+            hdr.style.backgroundColor = "#f1f5f9";
+            if (hdr.tagName === "TH" || hdr.tagName === "TD") {
+              hdr.style.color = "#000000";
+            }
+          });
+        }
+      },
+    });
+
+    return canvas;
   };
 
   const handlePrintDirect = async () => {
@@ -1055,7 +1082,6 @@ export default function FormPreviewModal({
           document.body,
         )}
 
-      {/* Jendela Khusus Signature Studio */}
       <SignatureModal
         isOpen={Boolean(activeSigModal)}
         onClose={() => setActiveSigModal(null)}
@@ -1069,7 +1095,6 @@ export default function FormPreviewModal({
       />
 
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
-        {/* Toolbar Preview */}
         <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
@@ -1141,29 +1166,8 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={handleDownloadPdfDirect}
-              disabled={isExportingPdf}
-              title={
-                canPrint
-                  ? "Download PDF"
-                  : !isSignaturesSaved
-                    ? "Simpan TTD elektronik terlebih dahulu"
-                    : `Belum lengkap: ${formattedMissing.join(", ")}`
-              }
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
-                canPrint
-                  ? "bg-teal-600 hover:bg-teal-500"
-                  : "bg-slate-600 hover:bg-slate-500"
-              }`}
-            >
-              <Download className="w-4 h-4" />
-              {isExportingPdf ? "Membuat PDF..." : "Download PDF"}
-            </button>
-
-            <button
-              type="button"
               onClick={handlePrintDirect}
-              disabled={isPreparingPrint || isExportingPdf}
+              disabled={isPreparingPrint}
               title={
                 canPrint
                   ? "Siap di-print"
@@ -1183,15 +1187,16 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+              onClick={handleCloseAndNotify}
+              disabled={isClosingWithWa}
+              title="Konfirmasi selesai TTD & kirim notifikasi WhatsApp"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
@@ -1208,7 +1213,7 @@ export default function FormPreviewModal({
               <span className="inline-flex items-start gap-1.5 text-amber-950 font-medium leading-snug">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
                 <span>
-                  <strong>Cetak & PDF dikunci.</strong>{" "}
+                  <strong>Cetak dikunci.</strong>{" "}
                   {!isSignaturesSaved ? (
                     <>
                       Simpan TTD elektronik terlebih dahulu (klik{" "}
@@ -1219,8 +1224,8 @@ export default function FormPreviewModal({
                     <>
                       Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
                       SUPERVISOR–GM boleh manual) dan informasikan{" "}
-                      <strong>Team Engineering</strong> agar melengkapi data &
-                      TTD s/d <strong>Chief</strong>.{" "}
+                      <strong>Team Engineering</strong> agar melengkapi data
+                      & TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
@@ -1232,8 +1237,7 @@ export default function FormPreviewModal({
             ) : (
               <span className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                TTD tersimpan & persetujuan lengkap — dokumen siap dicetak
-                atau diunduh sebagai PDF.
+                TTD tersimpan & persetujuan lengkap — dokumen siap dicetak.
               </span>
             )}
           </div>
@@ -1246,13 +1250,11 @@ export default function FormPreviewModal({
           />
         </div>
 
-        {/* Lembar Form */}
         <div className="wo-sheet-scroll p-3 sm:p-6 overflow-x-auto bg-slate-100/70">
           <div
             ref={printAreaRef}
             className="wo-sheet min-w-[780px] mx-auto bg-white text-black border-2 border-black p-3 text-[10px] leading-snug"
           >
-            {/* 1. KOP STANDAR IATF */}
             <table className="w-full border-collapse border border-black mb-2">
               <tbody>
                 <tr>
@@ -1320,7 +1322,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 2. IDENTITAS PEMOHON & JENIS PEKERJAAN */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <tbody>
                 <tr>
@@ -1419,7 +1420,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3. TTD YANG MEMINTA */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -1488,7 +1488,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
@@ -1594,7 +1593,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 4. URAIAN PEKERJAAN & FOTO / LAYOUT */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -1633,7 +1631,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 5A. MAN POWER */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -1701,7 +1698,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 5B. MATERIAL TERPAKAI */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -1765,7 +1761,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 6. BLOK KHUSUS DIKERJAKAN OLEH VENDOR */}
             <table className="w-full border-collapse border border-black text-[9.5px]">
               <tbody>
                 <tr className="bg-emerald-100/80">
