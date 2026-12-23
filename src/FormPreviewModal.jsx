@@ -797,7 +797,6 @@ export default function FormPreviewModal({
     }
   };
 
-  // Render snapshot menggunakan iframe terisolasi agar oklch/color-mix dari CSS utama tidak memicu error html2canvas
   const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
     await new Promise((r) => setTimeout(r, 120));
     if (document.fonts && document.fonts.ready) {
@@ -810,8 +809,8 @@ export default function FormPreviewModal({
       position: "fixed",
       left: "-10000px",
       top: "0",
-      width: "840px",
-      height: "1200px",
+      width: "920px",
+      height: "1320px",
       border: "0",
       opacity: "0",
       pointerEvents: "none",
@@ -829,12 +828,14 @@ export default function FormPreviewModal({
 
       cloned.querySelectorAll(".wo-name-input").forEach((inputEl) => {
         const span = frameDoc.createElement("span");
-        span.textContent = inputEl.value || "";
+        const val = (inputEl.value || "").trim();
+        span.textContent = val;
         span.style.display = "block";
         span.style.textAlign = "center";
-        span.style.fontSize = "9px";
+        span.style.fontSize = "9.5px";
+        span.style.color = val ? "#000000" : "#64748b";
         span.style.fontWeight =
-          inputEl.dataset.bold === "true" ? "600" : "500";
+          inputEl.dataset.bold === "true" ? "700" : "600";
         inputEl.replaceWith(span);
       });
 
@@ -850,8 +851,8 @@ export default function FormPreviewModal({
           const img = frameDoc.createElement("img");
           img.src = dataUrl;
           img.alt = `TTD ${key}`;
-          img.style.width = "100%";
-          img.style.height = "100%";
+          img.style.maxWidth = "100%";
+          img.style.maxHeight = "100%";
           img.style.objectFit = "contain";
           img.style.display = "block";
           slotEl.appendChild(img);
@@ -865,26 +866,65 @@ export default function FormPreviewModal({
     <meta charset="utf-8" />
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { background: #ffffff; color: #000000; font-family: Arial, Helvetica, sans-serif; }
-      .wo-sheet { width: 794px; margin: 0 auto; background: #ffffff; color: #000000; border: 2px solid #000000; padding: 12px; font-size: 10px; line-height: 1.35; }
-      table { width: 100%; border-collapse: collapse; border: 1px solid #000000; margin-bottom: 8px; }
+      html, body {
+        background: #ffffff;
+        color: #000000;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      .wo-sheet {
+        width: 860px;
+        margin: 0 auto;
+        background: #ffffff;
+        color: #000000;
+        border: 2px solid #000000;
+        padding: 10px;
+        font-size: 9.5px;
+        line-height: 1.3;
+      }
+      table {
+        width: 100%;
+        table-layout: fixed;
+        border-collapse: collapse;
+        border: 1.5px solid #000000;
+        margin-bottom: 7px;
+      }
       table:last-child { margin-bottom: 0; }
-      th, td { border: 1px solid #000000; padding: 3px 6px; vertical-align: middle; }
-      th { background: #d1fae5; font-weight: 700; text-align: center; }
-      .bg-slate-100 { background: #f1f5f9 !important; }
-      .bg-emerald-100\\/80 { background: #d1fae5 !important; }
-      .text-center { text-align: center; }
-      .text-right { text-align: right; }
+      th, td {
+        border: 1px solid #000000;
+        padding: 3px 6px;
+        vertical-align: middle;
+        word-wrap: break-word;
+      }
+      thead th {
+        background: #d1fae5 !important;
+        color: #000000 !important;
+        font-weight: 700;
+        text-align: center !important;
+      }
+      .bg-slate-100 {
+        background: #e2e8f0 !important;
+        color: #000000 !important;
+        text-align: center !important;
+        font-weight: 700;
+      }
+      .bg-emerald-100\\/80 {
+        background: #d1fae5 !important;
+        color: #000000 !important;
+        text-align: center !important;
+        font-weight: 700;
+      }
+      .text-center { text-align: center !important; }
+      .text-right { text-align: right !important; }
       .font-bold { font-weight: 700; }
       .font-semibold { font-weight: 600; }
       .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       .align-top { vertical-align: top; }
-      .h-5 { height: 20px; }
+      .h-5 { height: 22px; }
       .h-6 { height: 24px; }
-      .h-14 { height: 56px; }
-      .h-16 { height: 64px; }
-      .h-20 { height: 80px; }
-      .max-h-10 { max-height: 40px; }
+      .h-14 { height: 62px; }
+      .h-16 { height: 68px; }
+      .h-20 { height: 78px; }
+      .max-h-10 { max-height: 44px; }
       .max-h-16 { max-height: 64px; }
       .mx-auto { margin-left: auto; margin-right: auto; }
       .object-contain { object-fit: contain; }
@@ -892,11 +932,39 @@ export default function FormPreviewModal({
       .inline-flex { display: inline-flex; align-items: center; }
       .ml-1\\.5 { margin-left: 6px; }
       .mr-3 { margin-right: 12px; }
-      .wo-tickbox { display: inline-flex; width: 14px; height: 14px; border: 1px solid #000000; background: #ffffff; align-items: center; justify-content: center; flex-shrink: 0; }
-      .wo-tickbox svg { width: 11px !important; height: 11px !important; }
-      [data-sig-key] { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; }
-      [data-sig-key] svg[aria-label="Verification Matrix"] { width: 32px !important; height: 32px !important; flex-shrink: 0; }
-      [data-sig-key] svg:not([aria-label="Verification Matrix"]) { width: 14px !important; height: 14px !important; flex-shrink: 0; }
+      .wo-tickbox {
+        display: inline-flex;
+        width: 14px;
+        height: 14px;
+        border: 1.5px solid #000000;
+        background: #ffffff;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .wo-tickbox svg {
+        width: 11px !important;
+        height: 11px !important;
+        stroke: #000000 !important;
+      }
+      [data-sig-key] {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+      [data-sig-key] > div {
+        width: 100%;
+        justify-content: center !important;
+        gap: 6px !important;
+      }
+      [data-sig-key] svg[aria-label="Verification Matrix"] {
+        width: 38px !important;
+        height: 38px !important;
+        flex-shrink: 0;
+      }
     </style>
   </head>
   <body></body>
@@ -1220,7 +1288,9 @@ export default function FormPreviewModal({
                         className="max-h-10 mx-auto object-contain mb-0.5"
                       />
                     ) : null}
-                    <div className="text-[10px] font-bold">{companyName}</div>
+                    <div className="text-[10px] font-bold text-center">
+                      {companyName}
+                    </div>
                   </td>
                   <td className="border border-black px-2 py-1 font-bold text-center text-xs w-[48%]">
                     FORMULIR/양식
@@ -1376,19 +1446,19 @@ export default function FormPreviewModal({
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-emerald-100/80">
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     Request By/요청자 *
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     SUPERVISOR
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     CHIEF
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     MANAGER
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     GM
                   </th>
                 </tr>
@@ -1419,19 +1489,19 @@ export default function FormPreviewModal({
                   ))}
                 </tr>
                 <tr className="h-5 text-[9px] font-medium text-center">
-                  <td className="border border-black px-1 py-0.5">
+                  <td className="border border-black px-1 py-0.5 text-center">
                     {ticket.requesterName || ""}
                   </td>
-                  <td className="border border-black px-1 py-0.5">
+                  <td className="border border-black px-1 py-0.5 text-center">
                     {ticket.reqSupervisor || ""}
                   </td>
-                  <td className="border border-black px-1 py-0.5">
+                  <td className="border border-black px-1 py-0.5 text-center">
                     {ticket.reqChief || ""}
                   </td>
-                  <td className="border border-black px-1 py-0.5">
+                  <td className="border border-black px-1 py-0.5 text-center">
                     {ticket.reqManager || ""}
                   </td>
-                  <td className="border border-black px-1 py-0.5">
+                  <td className="border border-black px-1 py-0.5 text-center">
                     {ticket.reqGm || ""}
                   </td>
                 </tr>
@@ -1444,19 +1514,19 @@ export default function FormPreviewModal({
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-emerald-100/80">
-                  <th className="border border-black px-1 py-1 w-[18%]">
+                  <th className="border border-black px-1 py-1 w-[18%] text-center">
                     Admin
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     SUPERVISOR *
                   </th>
-                  <th className="border border-black px-1 py-1 w-[20%]">
+                  <th className="border border-black px-1 py-1 w-[20%] text-center">
                     CHIEF *
                   </th>
-                  <th className="border border-black px-1 py-1 w-[21%]">
+                  <th className="border border-black px-1 py-1 w-[21%] text-center">
                     MANAGER HRD
                   </th>
-                  <th className="border border-black px-1 py-1 w-[21%]">
+                  <th className="border border-black px-1 py-1 w-[21%] text-center">
                     PRESIDENT DIRECTOR
                   </th>
                 </tr>
@@ -1487,7 +1557,7 @@ export default function FormPreviewModal({
                   ))}
                 </tr>
                 <tr className="h-6 text-[9px] font-medium text-center">
-                  <td className="border border-black p-0.5">
+                  <td className="border border-black p-0.5 text-center">
                     <input
                       type="text"
                       value={engNames.admin}
@@ -1498,7 +1568,7 @@ export default function FormPreviewModal({
                       className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
                     />
                   </td>
-                  <td className="border border-black p-0.5">
+                  <td className="border border-black p-0.5 text-center">
                     <input
                       type="text"
                       value={engNames.supervisor}
@@ -1508,7 +1578,7 @@ export default function FormPreviewModal({
                       className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
                     />
                   </td>
-                  <td className="border border-black p-0.5">
+                  <td className="border border-black p-0.5 text-center">
                     <input
                       type="text"
                       value={engNames.chief}
@@ -1518,7 +1588,7 @@ export default function FormPreviewModal({
                       className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
                     />
                   </td>
-                  <td className="border border-black p-0.5">
+                  <td className="border border-black p-0.5 text-center">
                     <input
                       type="text"
                       value={engNames.managerHrd}
@@ -1528,7 +1598,7 @@ export default function FormPreviewModal({
                       className="wo-name-input w-full text-center text-[9px] font-medium bg-transparent focus:bg-sky-50 focus:outline-none px-1 py-0.5"
                     />
                   </td>
-                  <td className="border border-black p-0.5">
+                  <td className="border border-black p-0.5 text-center">
                     <input
                       type="text"
                       data-bold="true"
@@ -1546,10 +1616,10 @@ export default function FormPreviewModal({
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-slate-100">
-                  <th className="border border-black px-2 py-1 w-[45%]">
+                  <th className="border border-black px-2 py-1 w-[45%] text-center">
                     Description/Photo/Layout/설명 / 사진 / 배치도
                   </th>
-                  <th className="border border-black px-2 py-1 w-[55%]">
+                  <th className="border border-black px-2 py-1 w-[55%] text-center">
                     Uraian Pekerjaan/작업 내용 설명
                   </th>
                 </tr>
@@ -1592,26 +1662,28 @@ export default function FormPreviewModal({
                   </th>
                 </tr>
                 <tr>
-                  <th className="border border-black px-1 py-0.5 w-[5%]">No</th>
-                  <th className="border border-black px-1 py-0.5 w-[22%]">
+                  <th className="border border-black px-1 py-0.5 w-[5%] text-center">
+                    No
+                  </th>
+                  <th className="border border-black px-1 py-0.5 w-[22%] text-center">
                     Nama / 성명
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[13%]">
+                  <th className="border border-black px-1 py-0.5 w-[13%] text-center">
                     NIP / 사번
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[14%]">
+                  <th className="border border-black px-1 py-0.5 w-[14%] text-center">
                     Tanggal / 일자
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[10%]">
+                  <th className="border border-black px-1 py-0.5 w-[10%] text-center">
                     Mulai
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[10%]">
+                  <th className="border border-black px-1 py-0.5 w-[10%] text-center">
                     Selesai
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[11%]">
+                  <th className="border border-black px-1 py-0.5 w-[11%] text-center">
                     Total Jam
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[15%]">
+                  <th className="border border-black px-1 py-0.5 w-[15%] text-center">
                     Paraf / 서명
                   </th>
                 </tr>
@@ -1659,25 +1731,25 @@ export default function FormPreviewModal({
                   </th>
                 </tr>
                 <tr>
-                  <th className="border border-black px-1 py-0.5 w-[7%]">
+                  <th className="border border-black px-1 py-0.5 w-[7%] text-center">
                     No/번호
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[20%]">
+                  <th className="border border-black px-1 py-0.5 w-[20%] text-center">
                     Material/자재명
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[9%]">
+                  <th className="border border-black px-1 py-0.5 w-[9%] text-center">
                     Qty/수량
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[9%]">
+                  <th className="border border-black px-1 py-0.5 w-[9%] text-center">
                     Unit/단위
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[24%]">
+                  <th className="border border-black px-1 py-0.5 w-[24%] text-center">
                     Description/설명
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[17%]">
+                  <th className="border border-black px-1 py-0.5 w-[17%] text-center">
                     Remark/비고
                   </th>
-                  <th className="border border-black px-1 py-0.5 w-[14%]">
+                  <th className="border border-black px-1 py-0.5 w-[14%] text-center">
                     Paraf Warehouse/창고 확인 서명
                   </th>
                 </tr>
@@ -1748,19 +1820,19 @@ export default function FormPreviewModal({
                   ))}
                 </tr>
                 <tr className="text-[9.5px] font-semibold text-center">
-                  <td className="border border-black px-2 py-0.5">
+                  <td className="border border-black px-2 py-0.5 text-center">
                     Section Head
                     {ticket.vendorSectionHead
                       ? ` (${ticket.vendorSectionHead})`
                       : ""}
                   </td>
-                  <td className="border border-black px-2 py-0.5">
+                  <td className="border border-black px-2 py-0.5 text-center">
                     Project Section head
                     {ticket.vendorProjectHead
                       ? ` (${ticket.vendorProjectHead})`
                       : ""}
                   </td>
-                  <td className="border border-black px-2 py-0.5">
+                  <td className="border border-black px-2 py-0.5 text-center">
                     Vendor
                     {ticket.vendorName ? ` (${ticket.vendorName})` : ""}
                   </td>
