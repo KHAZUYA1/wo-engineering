@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
-import html2canvas from "html2canvas";
 import SignatureModal, { ApprovalBadgeRenderer } from "./SignatureModal";
 
 const DEFAULT_ENG_NAMES = {
@@ -100,6 +99,15 @@ const SLOT_LABELS = {
   vendor_proj: "Project Section Head (Vendor)",
   vendor_pic: "Vendor",
 };
+
+function escapeHtml(value = "") {
+  return String(value ?? "")
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, """)
+    .replace(/'/g, "'");
+}
 
 function getStorageKey(ticketId) {
   return `wo_preview_state_${String(ticketId || "default").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
@@ -211,6 +219,47 @@ function SignatureSlot({
       )}
     </div>
   );
+}
+
+function buildQrSvgString(payload = "", size = 34) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < payload.length; i += 1) {
+    h ^= payload.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const seed = (h >>> 0).toString(16).toUpperCase().padStart(8, "0");
+  const grid = 11;
+  const rects = [];
+  for (let r = 0; r < grid; r += 1) {
+    for (let c = 0; c < grid; c += 1) {
+      const isFinder =
+        (r < 3 && c < 3) ||
+        (r < 3 && c >= grid - 3) ||
+        (r >= grid - 3 && c < 3);
+      let active = false;
+      if (isFinder) {
+        const border =
+          r === 0 ||
+          r === 2 ||
+          r === grid - 1 ||
+          r === grid - 3 ||
+          c === 0 ||
+          c === 2 ||
+          c === grid - 1 ||
+          c === grid - 3;
+        const center =
+          (r === 1 || r === grid - 2) && (c === 1 || c === grid - 2);
+        active = border || center;
+      } else {
+        const code = seed.charCodeAt((r * grid + c) % seed.length);
+        active = (code + r * 7 + c * 13) % 3 === 0;
+      }
+      if (active) {
+        rects.push(`<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`);
+      }
+    }
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${grid} ${grid}" style="border:1px solid #cbd5e1;background:#fff;padding:1px;border-radius:2px;flex-shrink:0;">${rects.join("")}</svg>`;
 }
 
 export default function FormPreviewModal({
@@ -797,207 +846,32 @@ export default function FormPreviewModal({
     }
   };
 
-  const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
-    await new Promise((r) => setTimeout(r, 120));
-    if (document.fonts && document.fonts.ready) {
-      await document.fonts.ready;
+  const renderPrintSlotHtml = (key, fallbackName, activeSignatures, activeMetas) => {
+    const meta = activeMetas?.[key];
+    const sig = activeSignatures?.[key];
+    if (meta) {
+      const stampId = meta.stampId || cleanDepartment;
+      const hash = (meta.hash || "").slice(0, 6);
+      const signer = escapeHtml(meta.signerName || fallbackName || "Approved");
+      const ts = escapeHtml(meta.timestamp || "");
+      const imgHtml =
+        (meta.mode === "draw" || meta.mode === "upload" || meta.mode === "hybrid") &&
+        meta.imageData
+          ? `<img src="${meta.imageData}" style="max-height:28px;max-width:95px;object-fit:contain;display:block;margin:0 auto 2px;" />`
+          : `<div style="display:inline-block;border:1.5px solid #0f766e;background:#f0fdfa;color:#0f766e;padding:2px 6px;border-radius:3px;font-weight:800;font-size:8px;">ACC • ${escapeHtml(stampId)}${ts ? `<div style="font-size:7px;font-weight:600;">${ts}</div>` : ""}</div>`;
+      const qrHtml =
+        meta.mode === "qr" || meta.mode === "hybrid"
+          ? `<div style="display:flex;flex-direction:column;align-items:center;margin-left:6px;">${buildQrSvgString(`${ticket.id}|${key}|${meta.hash || ""}`, 34)}${hash ? `<span style="font-size:6.5px;font-family:monospace;color:#475569;">#${escapeHtml(hash)}</span>` : ""}</div>`
+          : "";
+      return `<div style="display:flex;align-items:center;justify-content:center;gap:4px;min-height:54px;"><div>${imgHtml}<div style="font-size:7.5px;font-weight:700;color:#1e293b;text-align:center;">${signer}</div></div>${qrHtml}</div>`;
     }
-
-    const hostFrame = document.createElement("iframe");
-    hostFrame.setAttribute("aria-hidden", "true");
-    Object.assign(hostFrame.style, {
-      position: "fixed",
-      left: "-10000px",
-      top: "0",
-      width: "920px",
-      height: "1320px",
-      border: "0",
-      opacity: "0",
-      pointerEvents: "none",
-    });
-    document.body.appendChild(hostFrame);
-
-    try {
-      const frameDoc = hostFrame.contentDocument;
-      if (!frameDoc) {
-        throw new Error("Iframe isolasi tidak tersedia.");
-      }
-
-      const cloned = sheetEl.cloneNode(true);
-      cloned.querySelectorAll(".no-print, button").forEach((el) => el.remove());
-
-      cloned.querySelectorAll(".wo-name-input").forEach((inputEl) => {
-        const span = frameDoc.createElement("span");
-        const val = (inputEl.value || "").trim();
-        span.textContent = val;
-        span.style.display = "block";
-        span.style.textAlign = "center";
-        span.style.fontSize = "9.5px";
-        span.style.color = val ? "#000000" : "#64748b";
-        span.style.fontWeight =
-          inputEl.dataset.bold === "true" ? "700" : "600";
-        inputEl.replaceWith(span);
-      });
-
-      cloned.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
-        const key = slotEl.getAttribute("data-sig-key");
-        const dataUrl = activeSignatures?.[key];
-        if (
-          !approvalMetas?.[key] &&
-          dataUrl &&
-          dataUrl.startsWith("data:image/")
-        ) {
-          slotEl.innerHTML = "";
-          const img = frameDoc.createElement("img");
-          img.src = dataUrl;
-          img.alt = `TTD ${key}`;
-          img.style.maxWidth = "100%";
-          img.style.maxHeight = "100%";
-          img.style.objectFit = "contain";
-          img.style.display = "block";
-          slotEl.appendChild(img);
-        }
-      });
-
-      frameDoc.open();
-      frameDoc.write(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <style>
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body {
-        background: #ffffff;
-        color: #000000;
-        font-family: Arial, Helvetica, sans-serif;
-      }
-      .wo-sheet {
-        width: 860px;
-        margin: 0 auto;
-        background: #ffffff;
-        color: #000000;
-        border: 2px solid #000000;
-        padding: 10px;
-        font-size: 9.5px;
-        line-height: 1.3;
-      }
-      table {
-        width: 100%;
-        table-layout: fixed;
-        border-collapse: collapse;
-        border: 1.5px solid #000000;
-        margin-bottom: 7px;
-      }
-      table:last-child { margin-bottom: 0; }
-      th, td {
-        border: 1px solid #000000;
-        padding: 3px 6px;
-        vertical-align: middle;
-        word-wrap: break-word;
-      }
-      thead th {
-        background: #d1fae5 !important;
-        color: #000000 !important;
-        font-weight: 700;
-        text-align: center !important;
-      }
-      .bg-slate-100 {
-        background: #e2e8f0 !important;
-        color: #000000 !important;
-        text-align: center !important;
-        font-weight: 700;
-      }
-      .bg-emerald-100\\/80 {
-        background: #d1fae5 !important;
-        color: #000000 !important;
-        text-align: center !important;
-        font-weight: 700;
-      }
-      .text-center { text-align: center !important; }
-      .text-right { text-align: right !important; }
-      .font-bold { font-weight: 700; }
-      .font-semibold { font-weight: 600; }
-      .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-      .align-top { vertical-align: top; }
-      .h-5 { height: 22px; }
-      .h-6 { height: 24px; }
-      .h-14 { height: 62px; }
-      .h-16 { height: 68px; }
-      .h-20 { height: 78px; }
-      .max-h-10 { max-height: 44px; }
-      .max-h-16 { max-height: 64px; }
-      .mx-auto { margin-left: auto; margin-right: auto; }
-      .object-contain { object-fit: contain; }
-      .whitespace-pre-wrap { white-space: pre-wrap; }
-      .inline-flex { display: inline-flex; align-items: center; }
-      .ml-1\\.5 { margin-left: 6px; }
-      .mr-3 { margin-right: 12px; }
-      .wo-tickbox {
-        display: inline-flex;
-        width: 14px;
-        height: 14px;
-        border: 1.5px solid #000000;
-        background: #ffffff;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
-      .wo-tickbox svg {
-        width: 11px !important;
-        height: 11px !important;
-        stroke: #000000 !important;
-      }
-      [data-sig-key] {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-      }
-      [data-sig-key] > div {
-        width: 100%;
-        justify-content: center !important;
-        gap: 6px !important;
-      }
-      [data-sig-key] svg[aria-label="Verification Matrix"] {
-        width: 38px !important;
-        height: 38px !important;
-        flex-shrink: 0;
-      }
-    </style>
-  </head>
-  <body></body>
-</html>`);
-      frameDoc.close();
-      frameDoc.body.appendChild(cloned);
-
-      const imgs = Array.from(frameDoc.querySelectorAll("img"));
-      await Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise((res) => {
-                img.onload = res;
-                img.onerror = res;
-                setTimeout(res, 1200);
-              }),
-        ),
-      );
-
-      return await html2canvas(cloned, {
-        scale: 2,
-        backgroundColor: "#ffffff",
-        logging: false,
-        useCORS: true,
-        allowTaint: true,
-      });
-    } finally {
-      hostFrame.remove();
+    if (sig && sig.startsWith("data:image/")) {
+      return `<div style="display:flex;align-items:center;justify-content:center;min-height:54px;"><img src="${sig}" style="max-height:50px;max-width:100%;object-fit:contain;" /></div>`;
     }
+    return `<div style="min-height:54px;"></div>`;
   };
 
-  const handlePrintDirect = async () => {
+  const handlePrintDirect = () => {
     const saved = loadSavedPreviewState(ticket.id);
     const persistedHash = computeSignaturesHash(saved?.signatures || {});
     const isActuallySaved =
@@ -1011,89 +885,257 @@ export default function FormPreviewModal({
       return;
     }
 
-    const sheetEl = printAreaRef.current;
-    if (!sheetEl) return;
-
-    const latestSignatures = {
-      ...(saved?.signatures || {}),
-      ...signatures,
+    const activeSignatures = { ...(saved?.signatures || {}), ...signatures };
+    const activeMetas = { ...(saved?.approvalMetas || {}), ...approvalMetas };
+    const activeEngNames = {
+      admin: engNames.admin ?? saved?.engNames?.admin ?? "",
+      supervisor: engNames.supervisor ?? saved?.engNames?.supervisor ?? defaultEngSpv,
+      chief: engNames.chief ?? saved?.engNames?.chief ?? defaultEngChief,
+      managerHrd: engNames.managerHrd ?? saved?.engNames?.managerHrd ?? defaultEngHrd,
+      presidentDirector:
+        engNames.presidentDirector ??
+        saved?.engNames?.presidentDirector ??
+        defaultPresDir,
     };
 
-    setIsPreparingPrint(true);
-    try {
-      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
-      const imgUrl = canvas.toDataURL("image/png");
+    const tick = (checked) =>
+      `<span class="box">${checked ? "✓" : ""}</span>`;
 
-      const printTab = window.open("", "_blank");
-      if (printTab) {
-        printTab.document.open();
-        printTab.document.write(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Work Order ${ticket.id || ""}</title>
-    <style>
-      @page {
-        size: A4 portrait;
-        margin: 4mm;
-      }
-      * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-      }
-      html, body {
-        width: 100%;
-        height: 100%;
-        background: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-      }
-      img {
-        display: block;
-        max-width: 202mm;
-        max-height: 288mm;
-        width: auto;
-        height: auto;
-        object-fit: contain;
-      }
-    </style>
-  </head>
-  <body>
-    <img id="wo-img" src="${imgUrl}" alt="Work Order ${ticket.id || ""}" />
-    <script>
-      const img = document.getElementById("wo-img");
-      function triggerPrint() {
-        setTimeout(() => {
-          window.focus();
-          window.print();
-        }, 120);
-      }
-      if (img.complete) triggerPrint();
-      else {
-        img.onload = triggerPrint;
-        img.onerror = triggerPrint;
-      }
-      window.onafterprint = () => window.close();
-    </script>
-  </body>
-</html>`);
-        printTab.document.close();
-      } else {
-        alert(
-          "Pop-up browser terblokir. Izinkan pop-up untuk situs ini agar form A4 dapat dicetak bersih.",
-        );
-      }
-    } catch (err) {
-      console.error("Gagal menyiapkan print:", err);
-      alert(`Gagal menyiapkan print: ${err?.message || "Unknown error"}`);
-    } finally {
-      setIsPreparingPrint(false);
+    const logoHtml =
+      settings?.brandSymbol === "custom" && settings?.customLogoDataUrl
+        ? `<img src="${settings.customLogoDataUrl}" style="max-height:38px;max-width:120px;object-fit:contain;display:block;margin:0 auto 3px;" />`
+        : "";
+
+    const mpHtml = manPowerRows
+      .map(
+        (row, idx) =>
+          `<tr><td class="c">${idx + 1}</td><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.nip)}</td><td>${escapeHtml(row.date)}</td><td class="c">${escapeHtml(row.startTime)}</td><td class="c">${escapeHtml(row.endTime)}</td><td class="c">${escapeHtml(row.total)}</td><td class="c">${escapeHtml(row.sign)}</td></tr>`,
+      )
+      .join("");
+
+    const matHtml = materialRows
+      .map(
+        (mat, idx) =>
+          `<tr><td class="c">${idx + 1}</td><td>${escapeHtml(mat.name)}</td><td class="c">${escapeHtml(mat.qty)}</td><td class="c">${escapeHtml(mat.unit)}</td><td>${escapeHtml(mat.description)}</td><td>${escapeHtml(mat.remark)}</td><td class="c">${escapeHtml(mat.whSign)}</td></tr>`,
+      )
+      .join("");
+
+    const printTab = window.open("", "_blank");
+    if (!printTab) {
+      alert("Pop-up browser terblokir. Izinkan pop-up untuk mencetak form A4.");
+      return;
     }
+
+    setIsPreparingPrint(true);
+    printTab.document.open();
+    printTab.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Work Order ${escapeHtml(ticket.id)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 5mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html, body { margin: 0; padding: 0; background: #fff; font-family: Arial, Helvetica, sans-serif; color: #000; }
+    .sheet { width: 100%; max-width: 200mm; margin: 0 auto; border: 2px solid #000; padding: 8px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 6px; }
+    table:last-child { margin-bottom: 0; }
+    th, td { border: 1px solid #000; padding: 3px 5px; font-size: 9px; line-height: 1.25; vertical-align: middle; word-wrap: break-word; }
+    .c { text-align: center; }
+    .r { text-align: right; }
+    .b { font-weight: 700; }
+    .hdr-green { background: #d1fae5; font-weight: 700; text-align: center; }
+    .hdr-gray { background: #e2e8f0; font-weight: 700; text-align: center; }
+    .sec-title { font-size: 9px; font-weight: 700; margin: 4px 0 2px; }
+    .box { display: inline-flex; width: 12px; height: 12px; border: 1.2px solid #000; background: #fff; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; margin-right: 4px; vertical-align: middle; }
+    .muted { color: #64748b; }
+    .desc-cell { height: 64px; vertical-align: top; padding: 5px; }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <table>
+      <colgroup><col style="width:22%"><col style="width:48%"><col style="width:14%"><col style="width:16%"></colgroup>
+      <tr>
+        <td rowspan="3" class="c">${logoHtml}<div class="b">${escapeHtml(companyName)}</div></td>
+        <td class="b c" style="font-size:11px;">FORMULIR/양식</td>
+        <td class="b">No. Dokumen</td>
+        <td class="b">: ${escapeHtml(docNumber)}</td>
+      </tr>
+      <tr>
+        <td rowspan="2" class="b c" style="font-size:12px;">SURAT PERMINTAAN PEKERJAAN/작업 의뢰서</td>
+        <td class="b">Tanggal Terbit</td>
+        <td>: ${escapeHtml(issueDate)}</td>
+      </tr>
+      <tr>
+        <td class="b">No. Revisi</td>
+        <td>: ${escapeHtml(revision)}</td>
+      </tr>
+      <tr>
+        <td class="b" style="font-family:monospace;">No. Form: ${escapeHtml(ticket.id)}</td>
+        <td class="r">Kategori: <b>${escapeHtml(ticket.category)}</b> · Lokasi: <b>${escapeHtml(ticket.lineLocation || "-")}</b></td>
+        <td class="b">Halaman</td>
+        <td>: ${escapeHtml(pageLabel)}</td>
+      </tr>
+    </table>
+
+    <table>
+      <colgroup><col style="width:18%"><col style="width:32%"><col style="width:25%"><col style="width:25%"></colgroup>
+      <tr>
+        <td class="b">Name/성명</td>
+        <td>: ${escapeHtml(ticket.requesterName || "")}</td>
+        <td colspan="2" class="hdr-gray">Jenis Pekerjaan/작업 유형</td>
+      </tr>
+      <tr>
+        <td class="b">NIP/사번</td>
+        <td>: ${escapeHtml(ticket.requesterNip || "")}</td>
+        <td>${tick(ticket.jobType === "Repair")}Repair/수리</td>
+        <td>${tick(ticket.jobType === "Service")}Service/서비스 / 점검</td>
+      </tr>
+      <tr>
+        <td class="b">Departement/부서</td>
+        <td class="b">: ${escapeHtml(cleanDepartment)}</td>
+        <td>${tick(ticket.jobType === "Remove & Install")}Remove & Install/제거 및 설치</td>
+        <td>${tick(ticket.jobType === "Trouble")}Trouble/장애 / 문제</td>
+      </tr>
+      <tr>
+        <td class="b">Section과 / 섹션</td>
+        <td>: ${escapeHtml(ticket.section || ticket.lineLocation || "")}</td>
+        <td colspan="2" class="hdr-gray" style="text-align:left;">Pelaksana: ${tick(ticket.executorType === "Team Engineer")}Team Engineer   ${tick(ticket.executorType === "Vendor")}Vendor</td>
+      </tr>
+      <tr>
+        <td class="b">Request Date/신청일</td>
+        <td>: ${escapeHtml(ticket.requestDate || ticket.createdAt || "")}</td>
+        <td class="b">Penerima / 수신자</td>
+        <td>: ${escapeHtml(ticket.receiverName || ticket.assignedPic || "")}${ticket.receivedDate ? ` (${escapeHtml(ticket.receivedDate)})` : ""}</td>
+      </tr>
+    </table>
+
+    <div class="sec-title">Departement yang meminta :/요청 부서 :</div>
+    <table>
+      <colgroup><col span="5" style="width:20%"></colgroup>
+      <thead>
+        <tr>
+          <th class="hdr-green">Request By/요청자 *</th>
+          <th class="hdr-green">SUPERVISOR</th>
+          <th class="hdr-green">CHIEF</th>
+          <th class="hdr-green">MANAGER</th>
+          <th class="hdr-green">GM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>${renderPrintSlotHtml("req_by", ticket.requesterName, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("req_spv", ticket.reqSupervisor, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("req_chief", ticket.reqChief, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("req_mgr", ticket.reqManager, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("req_gm", ticket.reqGm, activeSignatures, activeMetas)}</td>
+        </tr>
+        <tr class="c b">
+          <td>${escapeHtml(ticket.requesterName || "")}</td>
+          <td>${escapeHtml(ticket.reqSupervisor || "")}</td>
+          <td>${escapeHtml(ticket.reqChief || "")}</td>
+          <td>${escapeHtml(ticket.reqManager || "")}</td>
+          <td>${escapeHtml(ticket.reqGm || "")}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="sec-title">Departement yang mengerjalan : /작업 부서 :</div>
+    <table>
+      <colgroup><col style="width:18%"><col style="width:20%"><col style="width:20%"><col style="width:21%"><col style="width:21%"></colgroup>
+      <thead>
+        <tr>
+          <th class="hdr-green">Admin</th>
+          <th class="hdr-green">SUPERVISOR *</th>
+          <th class="hdr-green">CHIEF *</th>
+          <th class="hdr-green">MANAGER HRD</th>
+          <th class="hdr-green">PRESIDENT DIRECTOR</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>${renderPrintSlotHtml("eng_admin", activeEngNames.admin, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("eng_spv", activeEngNames.supervisor, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("eng_chief", activeEngNames.chief, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("eng_hrd", activeEngNames.managerHrd, activeSignatures, activeMetas)}</td>
+          <td>${renderPrintSlotHtml("eng_presdir", activeEngNames.presidentDirector, activeSignatures, activeMetas)}</td>
+        </tr>
+        <tr class="c b">
+          <td class="${activeEngNames.admin ? "" : "muted"}">${escapeHtml(activeEngNames.admin || "Nama Admin")}</td>
+          <td>${escapeHtml(activeEngNames.supervisor)}</td>
+          <td>${escapeHtml(activeEngNames.chief)}</td>
+          <td>${escapeHtml(activeEngNames.managerHrd)}</td>
+          <td>${escapeHtml(activeEngNames.presidentDirector)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table>
+      <colgroup><col style="width:45%"><col style="width:55%"></colgroup>
+      <thead>
+        <tr>
+          <th class="hdr-gray">Description/Photo/Layout/설명 / 사진 / 배치도</th>
+          <th class="hdr-gray">Uraian Pekerjaan/작업 내용 설명</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="desc-cell">${ticket.photoDataUrl ? `<img src="${ticket.photoDataUrl}" style="max-height:56px;max-width:100%;object-fit:contain;display:block;margin:0 auto;" />` : escapeHtml(ticket.layoutNote || "")}</td>
+          <td class="desc-cell">${escapeHtml(ticket.description || "")}${signedBy ? `<div class="muted" style="margin-top:4px;">Catatan: ${escapeHtml(signedBy)}</div>` : ""}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table>
+      <colgroup><col style="width:5%"><col style="width:22%"><col style="width:13%"><col style="width:14%"><col style="width:10%"><col style="width:10%"><col style="width:11%"><col style="width:15%"></colgroup>
+      <thead>
+        <tr><th colspan="8" class="hdr-gray">Man Power Team Engineer / 엔지니어 투입 인원</th></tr>
+        <tr>
+          <th class="hdr-gray">No</th><th class="hdr-gray">Nama / 성명</th><th class="hdr-gray">NIP / 사번</th><th class="hdr-gray">Tanggal / 일자</th>
+          <th class="hdr-gray">Mulai</th><th class="hdr-gray">Selesai</th><th class="hdr-gray">Total Jam</th><th class="hdr-gray">Paraf / 서명</th>
+        </tr>
+      </thead>
+      <tbody>${mpHtml}</tbody>
+    </table>
+
+    <table>
+      <colgroup><col style="width:7%"><col style="width:20%"><col style="width:9%"><col style="width:9%"><col style="width:24%"><col style="width:17%"><col style="width:14%"></colgroup>
+      <thead>
+        <tr><th colspan="7" class="hdr-gray">Material yang terpakai/사용 자재 / 소모품</th></tr>
+        <tr>
+          <th class="hdr-gray">No/번호</th><th class="hdr-gray">Material/자재명</th><th class="hdr-gray">Qty/수량</th><th class="hdr-gray">Unit/단위</th>
+          <th class="hdr-gray">Description/설명</th><th class="hdr-gray">Remark/비고</th><th class="hdr-gray">Paraf Warehouse/창고 확인 서명</th>
+        </tr>
+      </thead>
+      <tbody>${matHtml}</tbody>
+    </table>
+
+    <table>
+      <colgroup><col span="3" style="width:33.33%"></colgroup>
+      <tr><td colspan="3" class="hdr-green">Diisi Apabila Dikerjakan Oleh Team Vendor/외부 업체(벤더)가 작업한 경우 작성</td></tr>
+      <tr>
+        <td>${renderPrintSlotHtml("vendor_sec", ticket.vendorSectionHead, activeSignatures, activeMetas)}</td>
+        <td>${renderPrintSlotHtml("vendor_proj", ticket.vendorProjectHead, activeSignatures, activeMetas)}</td>
+        <td>${renderPrintSlotHtml("vendor_pic", ticket.vendorName, activeSignatures, activeMetas)}</td>
+      </tr>
+      <tr class="c b">
+        <td>Section Head${ticket.vendorSectionHead ? ` (${escapeHtml(ticket.vendorSectionHead)})` : ""}</td>
+        <td>Project Section head${ticket.vendorProjectHead ? ` (${escapeHtml(ticket.vendorProjectHead)})` : ""}</td>
+        <td>Vendor${ticket.vendorName ? ` (${escapeHtml(ticket.vendorName)})` : ""}</td>
+      </tr>
+    </table>
+  </div>
+  <script>
+    window.onload = function() {
+      setTimeout(function() { window.focus(); window.print(); }, 180);
+    };
+    window.onafterprint = function() { window.close(); };
+  </script>
+</body>
+</html>`);
+    printTab.document.close();
+    setTimeout(() => setIsPreparingPrint(false), 800);
   };
 
   const hasAnySignature = Object.keys(signatures).length > 0;
@@ -1465,28 +1507,24 @@ export default function FormPreviewModal({
               </thead>
               <tbody>
                 <tr>
-                  {[
-                    "req_by",
-                    "req_spv",
-                    "req_chief",
-                    "req_mgr",
-                    "req_gm",
-                  ].map((key) => (
-                    <td key={key} className="border border-black p-0.5">
-                      <SignatureSlot
-                        slotKey={key}
-                        slotLabel={SLOT_LABELS[key]}
-                        esignEnabled={esignEnabled}
-                        signatureData={signatures[key]}
-                        approvalMeta={approvalMetas[key]}
-                        onOpenModal={(k, lbl) =>
-                          setActiveSigModal({ key: k, label: lbl })
-                        }
-                        onClearSignature={handleClearSignature}
-                        className="h-14"
-                      />
-                    </td>
-                  ))}
+                  {["req_by", "req_spv", "req_chief", "req_mgr", "req_gm"].map(
+                    (key) => (
+                      <td key={key} className="border border-black p-0.5">
+                        <SignatureSlot
+                          slotKey={key}
+                          slotLabel={SLOT_LABELS[key]}
+                          esignEnabled={esignEnabled}
+                          signatureData={signatures[key]}
+                          approvalMeta={approvalMetas[key]}
+                          onOpenModal={(k, lbl) =>
+                            setActiveSigModal({ key: k, label: lbl })
+                          }
+                          onClearSignature={handleClearSignature}
+                          className="h-14"
+                        />
+                      </td>
+                    ),
+                  )}
                 </tr>
                 <tr className="h-5 text-[9px] font-medium text-center">
                   <td className="border border-black px-1 py-0.5 text-center">
