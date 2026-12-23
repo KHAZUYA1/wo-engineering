@@ -839,7 +839,6 @@ export default function FormPreviewModal({
       logging: false,
       ignoreElements: (el) => el.classList?.contains("no-print"),
       onclone: (clonedDoc) => {
-        // Sembunyikan semua elemen .no-print agar label "+ Klik TTD" / tombol "Hapus" tidak ikut tercetak
         clonedDoc.querySelectorAll(".no-print").forEach((el) => {
           el.style.display = "none";
         });
@@ -965,10 +964,7 @@ export default function FormPreviewModal({
     }
 
     const sheetEl = printAreaRef.current;
-    if (!sheetEl) {
-      window.print();
-      return;
-    }
+    if (!sheetEl) return;
 
     const latestSignatures = {
       ...(saved?.signatures || {}),
@@ -976,33 +972,15 @@ export default function FormPreviewModal({
     };
 
     setIsPreparingPrint(true);
-    let printFrame = null;
-
     try {
       const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
       const imgUrl = canvas.toDataURL("image/png");
       setPrintPreviewUrl(imgUrl);
 
-      printFrame = document.createElement("iframe");
-      printFrame.setAttribute("aria-hidden", "true");
-      Object.assign(printFrame.style, {
-        position: "fixed",
-        left: "0",
-        top: "0",
-        width: "210mm",
-        height: "297mm",
-        opacity: "0",
-        pointerEvents: "none",
-        border: "0",
-        zIndex: "-1",
-      });
-      document.body.appendChild(printFrame);
-
-      const frameWin = printFrame.contentWindow;
-      const doc = frameWin?.document;
-      if (doc && frameWin) {
-        doc.open();
-        doc.write(`<!doctype html>
+      const printTab = window.open("", "_blank");
+      if (printTab) {
+        printTab.document.open();
+        printTab.document.write(`<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -1014,12 +992,12 @@ export default function FormPreviewModal({
       }
       * {
         box-sizing: border-box;
+        margin: 0;
+        padding: 0;
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
       html, body {
-        margin: 0;
-        padding: 0;
         width: 100%;
         height: 100%;
         background: #ffffff;
@@ -1030,47 +1008,34 @@ export default function FormPreviewModal({
       }
       img {
         display: block;
-        width: 100%;
-        max-width: 200mm;
-        max-height: 286mm;
+        max-width: 202mm;
+        max-height: 288mm;
+        width: auto;
         height: auto;
         object-fit: contain;
       }
     </style>
   </head>
   <body>
-    <img id="wo-print-img" src="${imgUrl}" alt="Work Order ${ticket.id || ""}" />
+    <img id="wo-img" src="${imgUrl}" alt="Work Order ${ticket.id || ""}" />
+    <script>
+      const img = document.getElementById("wo-img");
+      function triggerPrint() {
+        setTimeout(() => {
+          window.focus();
+          window.print();
+        }, 120);
+      }
+      if (img.complete) triggerPrint();
+      else {
+        img.onload = triggerPrint;
+        img.onerror = triggerPrint;
+      }
+      window.onafterprint = () => window.close();
+    </script>
   </body>
 </html>`);
-        doc.close();
-
-        const frameImg = doc.getElementById("wo-print-img");
-        if (frameImg && !frameImg.complete) {
-          await new Promise((resolve) => {
-            frameImg.onload = resolve;
-            frameImg.onerror = resolve;
-            setTimeout(resolve, 1500);
-          });
-        }
-        if (frameImg?.decode) {
-          await frameImg.decode().catch(() => {});
-        }
-
-        await new Promise((r) => setTimeout(r, 120));
-
-        let cleaned = false;
-        const cleanup = () => {
-          if (cleaned) return;
-          cleaned = true;
-          frameWin.removeEventListener("afterprint", cleanup);
-          printFrame?.remove();
-          setIsPreparingPrint(false);
-        };
-
-        frameWin.addEventListener("afterprint", cleanup);
-        frameWin.focus();
-        frameWin.print();
-        setTimeout(cleanup, 2500);
+        printTab.document.close();
       } else {
         document.body.classList.add("wo-is-printing");
         const cleanup = () => {
@@ -1078,18 +1043,15 @@ export default function FormPreviewModal({
           window.removeEventListener("afterprint", cleanup);
         };
         window.addEventListener("afterprint", cleanup);
+        await new Promise((r) => setTimeout(r, 120));
         window.print();
-        setTimeout(() => {
-          cleanup();
-          setIsPreparingPrint(false);
-        }, 1000);
+        setTimeout(cleanup, 1000);
       }
     } catch (err) {
       console.error("Gagal menyiapkan print:", err);
-      printFrame?.remove();
-      document.body.classList.remove("wo-is-printing");
+      alert(`Gagal menyiapkan print: ${err?.message || "Unknown error"}`);
+    } finally {
       setIsPreparingPrint(false);
-      window.print();
     }
   };
 
@@ -1115,7 +1077,6 @@ export default function FormPreviewModal({
             margin: 0 !important;
             padding: 0 !important;
             width: 210mm !important;
-            min-width: 0 !important;
             max-width: 210mm !important;
             height: 297mm !important;
             overflow: hidden !important;
@@ -1132,19 +1093,16 @@ export default function FormPreviewModal({
             inset: 0 !important;
             width: 100vw !important;
             height: 100vh !important;
-            margin: 0 !important;
-            padding: 0 !important;
             background: #ffffff !important;
             overflow: hidden !important;
             z-index: 2147483647 !important;
           }
           #wo-print-snapshot img {
             display: block !important;
-            opacity: 1 !important;
+            max-width: 202mm !important;
+            max-height: 288mm !important;
             width: auto !important;
             height: auto !important;
-            max-width: 200mm !important;
-            max-height: 286mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
           }
