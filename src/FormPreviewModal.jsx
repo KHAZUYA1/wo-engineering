@@ -71,13 +71,10 @@ function normalizeDeptName(rawDept) {
 
 const MISSING_LABEL_MAP = {
   "TTD Elektronik Request By (Peminta)": "Request By (Peminta)",
-  "TTD Elektronik SUPERVISOR Peminta": "Supervisor (Peminta)",
   "Nama SUPERVISOR Engineering": "Nama Supervisor (Engineering)",
   "Nama CHIEF Engineering": "Nama Chief (Engineering)",
-  "Nama MANAGER HRD Engineering": "Nama Manager HRD (Engineering)",
   "TTD Elektronik SUPERVISOR Engineering": "TTD Supervisor (Engineering)",
   "TTD Elektronik CHIEF Engineering": "TTD Chief (Engineering)",
-  "TTD Elektronik MANAGER HRD Engineering": "TTD Manager HRD (Engineering)",
 };
 
 const SLOT_LABELS = {
@@ -479,19 +476,16 @@ export default function FormPreviewModal({
 
   const missingReqSignatures = [
     !signatures.req_by && "TTD Elektronik Request By (Peminta)",
-    !signatures.req_spv && "TTD Elektronik SUPERVISOR Peminta",
   ].filter(Boolean);
 
   const missingEngNames = [
     !engNames.supervisor?.trim() && "Nama SUPERVISOR Engineering",
     !engNames.chief?.trim() && "Nama CHIEF Engineering",
-    !engNames.managerHrd?.trim() && "Nama MANAGER HRD Engineering",
   ].filter(Boolean);
 
   const missingEngSignatures = [
     !signatures.eng_spv && "TTD Elektronik SUPERVISOR Engineering",
     !signatures.eng_chief && "TTD Elektronik CHIEF Engineering",
-    !signatures.eng_hrd && "TTD Elektronik MANAGER HRD Engineering",
   ].filter(Boolean);
 
   const missingRequirements = [
@@ -526,9 +520,8 @@ export default function FormPreviewModal({
     alert(
       `Dokumen Work Order belum dapat ${actionLabel}.\n\n` +
         `${lines.join("\n")}\n\n` +
-        `1. Peminta: wajib TTD elektronik sampai Supervisor (Chief–GM boleh manual).\n` +
-        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Manager HRD.\n` +
-        `TTD President Director opsional dan boleh manual.`,
+        `1. Peminta: wajib TTD elektronik Request By (SUPERVISOR–GM boleh manual).\n` +
+        `2. Team Engineering: wajib melengkapi nama dan TTD elektronik sampai Chief (Manager HRD & President Director opsional / manual).`,
     );
   };
 
@@ -1659,16 +1652,16 @@ export default function FormPreviewModal({
                   ) : null}
                   {formattedMissing.length > 0 ? (
                     <>
-                      Lengkapi TTD elektronik Peminta (s/d{" "}
-                      <strong>Supervisor</strong>; Chief–GM boleh manual) dan
-                      informasikan <strong>Team Engineering</strong> agar
-                      melengkapi data & TTD s/d <strong>Manager HRD</strong>.{" "}
+                      Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
+                      SUPERVISOR–GM boleh manual) dan informasikan{" "}
+                      <strong>Team Engineering</strong> agar melengkapi data &
+                      TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
                     </>
                   ) : null}
-                  <em>(President Director boleh manual.)</em>
+                  <em>(Manager HRD & President Director boleh manual.)</em>
                 </span>
               </span>
             ) : (
@@ -1872,7 +1865,7 @@ export default function FormPreviewModal({
                     Request By/요청자 *
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
-                    SUPERVISOR *
+                    SUPERVISOR
                   </th>
                   <th className="border border-black px-1 py-1 w-[20%]">
                     CHIEF
@@ -1947,7 +1940,7 @@ export default function FormPreviewModal({
                     CHIEF *
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
-                    MANAGER HRD *
+                    MANAGER HRD
                   </th>
                   <th className="border border-black px-1 py-1 w-[21%]">
                     PRESIDENT DIRECTOR
