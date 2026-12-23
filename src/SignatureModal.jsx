@@ -96,6 +96,35 @@ const DEPT_STAMPS = [
   },
 ];
 
+const STAMP_ALIAS_MAP = {
+  engineering: "Engineering",
+  hrdga: "HRDGA",
+  hrd: "HRDGA",
+  "hrd/ga": "HRDGA",
+  qa: "QA",
+  qc: "QC",
+  ppic: "PPIC",
+  acounting: "Acounting",
+  accounting: "Acounting",
+  procurement: "Procurement",
+  po: "Procurement",
+  development: "Development",
+  hse: "HSE",
+  produksi: "Produksi",
+  cutting: "Cutting",
+  finishing: "Finishing",
+  mekanik: "Mekanik",
+};
+
+function resolveStampId(rawStampId) {
+  const key = String(rawStampId || "")
+    .trim()
+    .toLowerCase();
+  if (STAMP_ALIAS_MAP[key]) return STAMP_ALIAS_MAP[key];
+  const matched = DEPT_STAMPS.find((s) => s.id.toLowerCase() === key);
+  return matched ? matched.id : "Engineering";
+}
+
 const DEFAULT_PROFILES = [
   {
     id: "preset-erwin",
@@ -270,8 +299,9 @@ export function VerificationMatrixSvg({ payload, size = 46 }) {
 
 export function ApprovalBadgeRenderer({ approval, compact = false }) {
   if (!approval) return null;
+  const resolvedStampId = resolveStampId(approval.stampId);
   const stamp =
-    DEPT_STAMPS.find((s) => s.id === approval.stampId) || DEPT_STAMPS[0];
+    DEPT_STAMPS.find((s) => s.id === resolvedStampId) || DEPT_STAMPS[0];
   const mode = approval.mode || "hybrid";
   const hash =
     approval.hash ||
@@ -365,7 +395,13 @@ export default function SignatureModal({
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return DEFAULT_PROFILES;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_PROFILES;
+      return Array.isArray(parsed) && parsed.length
+        ? parsed.map((p) => ({
+            ...p,
+            stampId: resolveStampId(p.stampId || p.dept),
+            dept: resolveStampId(p.dept || p.stampId),
+          }))
+        : DEFAULT_PROFILES;
     } catch {
       return DEFAULT_PROFILES;
     }
@@ -387,12 +423,7 @@ export default function SignatureModal({
     setSignerName(initialApproval?.signerName || "");
     setSignerRole(initialApproval?.signerRole || slotLabel);
     setMode(initialApproval?.mode || "hybrid");
-    const matchedStamp = DEPT_STAMPS.find(
-      (s) =>
-        s.id.toLowerCase() ===
-        String(initialApproval?.stampId || "").toLowerCase(),
-    );
-    setStampId(matchedStamp ? matchedStamp.id : "Engineering");
+    setStampId(resolveStampId(initialApproval?.stampId || initialApproval?.dept));
     setImageData(initialApproval?.imageData || "");
     setSelectedProfileId(initialApproval?.profileId || "");
   }, [isOpen, initialApproval, slotLabel]);
@@ -499,11 +530,8 @@ export default function SignatureModal({
     setSelectedProfileId(profile.id);
     setSignerName(profile.name);
     setSignerRole(profile.role || slotLabel);
-    const matchedStamp = DEPT_STAMPS.find(
-      (s) =>
-        s.id.toLowerCase() === String(profile.stampId || "").toLowerCase(),
-    );
-    setStampId(matchedStamp ? matchedStamp.id : "Engineering");
+    const resolved = resolveStampId(profile.stampId || profile.dept);
+    setStampId(resolved);
     setMode(profile.mode || "hybrid");
     setImageData(profile.imageData || "");
 
@@ -530,6 +558,7 @@ export default function SignatureModal({
 
   const handleConfirm = () => {
     const cleanName = signerName.trim() || slotLabel;
+    const cleanStampId = resolveStampId(stampId);
     const now = new Date();
     const timestamp = now.toLocaleString("id-ID", {
       day: "2-digit",
@@ -548,8 +577,8 @@ export default function SignatureModal({
         id: profileId,
         name: cleanName,
         role: signerRole.trim() || slotLabel,
-        dept: stampId,
-        stampId,
+        dept: cleanStampId,
+        stampId: cleanStampId,
         mode,
         imageData,
         updatedAt: timestamp,
@@ -574,7 +603,7 @@ export default function SignatureModal({
       signerName: cleanName,
       signerRole: signerRole.trim() || slotLabel,
       mode,
-      stampId,
+      stampId: cleanStampId,
       imageData,
       timestamp,
       hash,
@@ -598,7 +627,7 @@ export default function SignatureModal({
   });
 
   const activeStamp =
-    DEPT_STAMPS.find((s) => s.id === stampId) || DEPT_STAMPS[0];
+    DEPT_STAMPS.find((s) => s.id === resolveStampId(stampId)) || DEPT_STAMPS[0];
   const previewHash = computeSimpleHash(
     `${docNumber}|${slotKey}|${signerName || slotLabel}`,
   );
@@ -649,9 +678,7 @@ export default function SignatureModal({
                 const isSelected = selectedProfileId === prof.id;
                 const profStamp =
                   DEPT_STAMPS.find(
-                    (s) =>
-                      s.id.toLowerCase() ===
-                      String(prof.stampId || "").toLowerCase(),
+                    (s) => s.id === resolveStampId(prof.stampId || prof.dept),
                   ) || DEPT_STAMPS[0];
                 return (
                   <div
@@ -871,7 +898,7 @@ export default function SignatureModal({
                     slotKey,
                     signerName: signerName || slotLabel,
                     mode,
-                    stampId,
+                    stampId: activeStamp.id,
                     imageData,
                     timestamp: "Preview waktu",
                     hash: previewHash,
