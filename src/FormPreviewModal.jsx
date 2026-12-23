@@ -3,17 +3,14 @@ import { createPortal } from "react-dom";
 import {
   X,
   Printer,
-  Download,
   PenTool,
   Eraser,
-  FileSpreadsheet,
+  ExternalLink,
   Save,
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
-import ExcelJS from "exceljs";
 import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
 import SignatureModal, { ApprovalBadgeRenderer } from "./SignatureModal";
 
 const DEFAULT_ENG_NAMES = {
@@ -23,6 +20,18 @@ const DEFAULT_ENG_NAMES = {
   managerHrd: "Widya Januar Kurniawan",
   presidentDirector: "Mr. KANG BYOUNGHA",
 };
+
+const WA_RECIPIENTS = [
+  { name: "Erwin Setiawan", role: "SUPERVISOR", phone: "6282310488207" },
+  { name: "Yuda Pamungkas", role: "CHIEF", phone: "6282270189045" },
+  { name: "Widya Januar Kurniawan", role: "MANAGER HRD", phone: "628993852929" },
+];
+
+const DEFAULT_GOOGLE_SHEET_URL =
+  "https://docs.google.com/spreadsheets/d/1Ov1_s0yP6eDCQefVrk42T3VYK-rJlqZhA9vc-wKBCUo/edit";
+
+const DEFAULT_GOOGLE_SHEET_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbx5dm8fldrAMHbIO0qyIGZxnJk4C--KJ1BRvJ28zCN8fZ_8TuEEvPiCTIzTHG0EL8Wpmw/exec";
 
 const ALLOWED_DEPARTMENTS = [
   "Engineering",
@@ -205,46 +214,6 @@ function SignatureSlot({
   );
 }
 
-function addBase64ImageToExcel(
-  wb,
-  ws,
-  dataUrl,
-  col,
-  row,
-  boxWidthPx,
-  boxHeightPx,
-  offsetXRatio = 0.2,
-  offsetYRatio = 0.12,
-) {
-  if (
-    !dataUrl ||
-    typeof dataUrl !== "string" ||
-    !dataUrl.startsWith("data:image/")
-  ) {
-    return;
-  }
-  const match = dataUrl.match(
-    /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i,
-  );
-  if (!match) return;
-
-  const ext =
-    match[1].toLowerCase() === "jpg" ? "jpeg" : match[1].toLowerCase();
-  const imageId = wb.addImage({
-    base64: match[2],
-    extension: ext === "webp" ? "png" : ext,
-  });
-
-  ws.addImage(imageId, {
-    tl: { col: col - 1 + offsetXRatio, row: row - 1 + offsetYRatio },
-    ext: {
-      width: Math.max(24, boxWidthPx),
-      height: Math.max(18, boxHeightPx),
-    },
-    editAs: "oneCell",
-  });
-}
-
 export default function FormPreviewModal({
   ticket,
   settings,
@@ -254,13 +223,14 @@ export default function FormPreviewModal({
   const [esignEnabled, setEsignEnabled] = useState(false);
   const [signatures, setSignatures] = useState({});
   const [approvalMetas, setApprovalMetas] = useState({});
-  const [activeSigModal, setActiveSigModal] = useState(null); // { key, label }
+  const [activeSigModal, setActiveSigModal] = useState(null);
   const [savedSigHash, setSavedSigHash] = useState("");
   const [engNames, setEngNames] = useState({ ...DEFAULT_ENG_NAMES });
   const [saveStatus, setSaveStatus] = useState("");
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [sheetStatus, setSheetStatus] = useState("");
+  const [isOpeningSheet, setIsOpeningSheet] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
+  const [isClosingWithWa, setIsClosingWithWa] = useState(false);
   const [printPreviewUrl, setPrintPreviewUrl] = useState("");
   const [signedBy, setSignedBy] = useState("");
   const printAreaRef = useRef(null);
@@ -277,6 +247,7 @@ export default function FormPreviewModal({
     if (!ticket?.id) return;
     setPrintPreviewUrl("");
     setSaveStatus("");
+    setSheetStatus("");
 
     const saved = loadSavedPreviewState(ticket.id);
     const mergedSignatures = {
@@ -371,7 +342,6 @@ export default function FormPreviewModal({
   const handleApplyFromModal = (modalPayload) => {
     const { slotKey, imageData } = modalPayload;
     const nextSignatures = { ...signatures };
-    // Simpan imageData jika ada; jika hanya stempel/QR, simpan marker agar validasi lulus
     nextSignatures[slotKey] =
       imageData && imageData.startsWith("data:image/")
         ? imageData
@@ -525,6 +495,100 @@ export default function FormPreviewModal({
     );
   };
 
+  const buildWhatsappReminderMessage = () => {
+    const requester =
+      approvalMetas?.req_by?.signerName || ticket.requesterName || "-";
+    const section = ticket.section || ticket.lineLocation || "-";
+    const jobType = ticket.jobType || "Repair";
+    const desc = (ticket.description || "-").trim();
+    const note = (signedBy || "").trim();
+
+    return [
+      `*Notifikasi Request Work Order (${companyName})*`,
+      `No. Form: *${ticket.id || "-"}* (${docNumber})`,
+      `Peminta: *${requester}*`,
+      `Divisi / Dept: *${cleanDepartment}*`,
+      `Section / Lokasi: ${section}`,
+      `Jenis Pekerjaan: ${jobType}`,
+      `Permintaan: ${desc}`,
+      note ? `Catatan: ${note}` : null,
+      `Mohon konfirmasi & TTD/review form WO tersebut.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
+
+  const sendWhatsappNotifications = async (message) => {
+    const webhookUrl = (
+      settings?.whatsappWebhookUrl ||
+      localStorage.getItem("wo_wa_webhook_url") ||
+      import.meta.env?.VITE_WA_WEBHOOK_URL ||
+      ""
+    ).trim();
+
+    const payload = {
+      action: "send_wo_whatsapp_reminder",
+      ticketId: ticket.id || "",
+      docNumber,
+      requesterName:
+        approvalMetas?.req_by?.signerName || ticket.requesterName || "",
+      department: cleanDepartment,
+      section: ticket.section || ticket.lineLocation || "",
+      jobType: ticket.jobType || "Repair",
+      description: ticket.description || "",
+      recipients: WA_RECIPIENTS,
+      message,
+    };
+
+    if (webhookUrl) {
+      await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return { sentViaWebhook: true };
+    }
+
+    const first = WA_RECIPIENTS[0];
+    if (first?.phone) {
+      const waUrl = `https://wa.me/${first.phone}?text=${encodeURIComponent(message)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+    }
+    return { sentViaWebhook: false };
+  };
+
+  const handleCloseAndNotify = async () => {
+    if (isClosingWithWa) return;
+    const hasAnySigned =
+      Object.keys(signatures || {}).length > 0 ||
+      Object.keys(approvalMetas || {}).length > 0;
+
+    if (!hasAnySigned) {
+      onClose?.();
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Konfirmasi TTD selesai untuk ${ticket.id} dan kirim notifikasi WhatsApp ke Erwin, Yuda, dan Widya Januar?`,
+    );
+    if (!confirmed) {
+      onClose?.();
+      return;
+    }
+
+    setIsClosingWithWa(true);
+    try {
+      verifyAndPersist(signatures, approvalMetas, engNames, signedBy);
+      const message = buildWhatsappReminderMessage();
+      await sendWhatsappNotifications(message);
+    } catch (err) {
+      console.error("Gagal mengirim notifikasi WhatsApp:", err);
+    } finally {
+      setIsClosingWithWa(false);
+      onClose?.();
+    }
+  };
+
   const manPowerRows = Array.from({ length: 5 }, (_, idx) => {
     const item = Array.isArray(ticket.manPowerLogs)
       ? ticket.manPowerLogs[idx]
@@ -557,6 +621,190 @@ export default function FormPreviewModal({
       }
     );
   });
+
+  const handleOpenInGoogleSheet = async () => {
+    setIsOpeningSheet(true);
+    setSheetStatus("Menyinkronkan form ke Google Sheet...");
+
+    const fallbackSheetUrl = (
+      settings?.googleSheetViewUrl || DEFAULT_GOOGLE_SHEET_URL
+    ).trim();
+    const popup = window.open(
+      fallbackSheetUrl,
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    const webhookUrl = (
+      settings?.googleSheetWebhookUrl ||
+      localStorage.getItem("wo_gsheet_webhook_url") ||
+      DEFAULT_GOOGLE_SHEET_WEBHOOK_URL
+    ).trim();
+
+    const saved = loadSavedPreviewState(ticket.id) || {};
+    const activeSignatures = {
+      ...(ticket?.signatures || {}),
+      ...(saved?.signatures || {}),
+      ...signatures,
+    };
+    const activeMetas = {
+      ...(ticket?.approvalMetas || {}),
+      ...(saved?.approvalMetas || {}),
+      ...approvalMetas,
+    };
+    const activeEngNames = {
+      admin: engNames.admin ?? saved?.engNames?.admin ?? ticket?.engAdmin ?? "",
+      supervisor:
+        engNames.supervisor ??
+        saved?.engNames?.supervisor ??
+        ticket?.engSupervisor ??
+        defaultEngSpv,
+      chief:
+        engNames.chief ??
+        saved?.engNames?.chief ??
+        ticket?.engChief ??
+        defaultEngChief,
+      managerHrd:
+        engNames.managerHrd ??
+        saved?.engNames?.managerHrd ??
+        ticket?.engManagerHrd ??
+        defaultEngHrd,
+      presidentDirector:
+        engNames.presidentDirector ??
+        saved?.engNames?.presidentDirector ??
+        ticket?.engPresidentDirector ??
+        defaultPresDir,
+    };
+    const activeNote =
+      signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
+
+    const summarizeSlot = (key, fallbackName) => {
+      const meta = activeMetas?.[key];
+      const sig = activeSignatures?.[key];
+      const signer = meta?.signerName || fallbackName || "";
+      if (meta) {
+        return `ACC (${meta.stampId || cleanDepartment}) - ${signer} [${meta.timestamp || ""}] #${(meta.hash || "").slice(0, 6)}`;
+      }
+      if (sig) {
+        return `TTD - ${signer}`;
+      }
+      return signer;
+    };
+
+    const formSnapshot = {
+      ticketId: ticket.id || "",
+      docNumber,
+      companyName,
+      issueDate,
+      revision,
+      pageLabel,
+      requesterName: activeMetas.req_by?.signerName || ticket.requesterName || "",
+      requesterNip: ticket.requesterNip || "",
+      department: cleanDepartment,
+      section: ticket.section || ticket.lineLocation || "",
+      requestDate: ticket.requestDate || ticket.createdAt || "",
+      receiverName: ticket.receiverName || ticket.assignedPic || "",
+      receivedDate: ticket.receivedDate || "",
+      receivedTime: ticket.receivedTime || "",
+      jobType: ticket.jobType || "Repair",
+      executorType: ticket.executorType || "Team Engineer",
+      category: ticket.category || "",
+      lineLocation: ticket.lineLocation || "",
+      status: ticket.status || "",
+      priority: ticket.priority || "P3",
+      description: ticket.description || "",
+      layoutNote: ticket.layoutNote || "",
+      note: activeNote,
+      requesterApprovals: {
+        req_by: summarizeSlot("req_by", ticket.requesterName),
+        req_spv: summarizeSlot("req_spv", ticket.reqSupervisor),
+        req_chief: summarizeSlot("req_chief", ticket.reqChief),
+        req_mgr: summarizeSlot("req_mgr", ticket.reqManager),
+        req_gm: summarizeSlot("req_gm", ticket.reqGm),
+      },
+      engineeringApprovals: {
+        eng_admin: summarizeSlot("eng_admin", activeEngNames.admin),
+        eng_spv: summarizeSlot("eng_spv", activeEngNames.supervisor),
+        eng_chief: summarizeSlot("eng_chief", activeEngNames.chief),
+        eng_hrd: summarizeSlot("eng_hrd", activeEngNames.managerHrd),
+        eng_presdir: summarizeSlot(
+          "eng_presdir",
+          activeEngNames.presidentDirector,
+        ),
+      },
+      engNames: activeEngNames,
+      manPowerLogs: manPowerRows,
+      materialLogs: materialRows,
+      vendor: {
+        sectionHead: ticket.vendorSectionHead || "",
+        projectSectionHead: ticket.vendorProjectHead || "",
+        vendorName: ticket.vendorName || "",
+      },
+    };
+
+    const rekapRow = [
+      1,
+      ticket.id || "",
+      docNumber,
+      ticket.requestDate || ticket.createdAt || "",
+      ticket.completedAt || "-",
+      cleanDepartment,
+      ticket.section || ticket.lineLocation || "-",
+      formSnapshot.requesterName,
+      ticket.requesterNip || "-",
+      ticket.jobType || "Repair",
+      ticket.category || "",
+      ticket.lineLocation || "-",
+      ticket.description || "",
+      ticket.priority || "P3",
+      ticket.approvedByManagement || "-",
+      ticket.status || "",
+      ticket.executorType || "Team Engineer",
+      `${activeEngNames.supervisor || "-"} / ${activeEngNames.chief || "-"}`,
+      [ticket.engineeringNotes, activeNote].filter(Boolean).join(" | ") || "-",
+    ];
+
+    try {
+      if (webhookUrl) {
+        const res = await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "upsert_wo_form",
+            sheetName: `Form_${String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+            rekapSheetName: "History Selesai",
+            ticketId: ticket.id || "",
+            formSnapshot,
+            rows: [rekapRow],
+          }),
+        });
+
+        let resolvedUrl = "";
+        try {
+          const data = await res.json();
+          if (data?.sheetUrl) resolvedUrl = data.sheetUrl;
+        } catch {
+          // Abaikan jika Apps Script tidak mengembalikan JSON
+        }
+
+        if (resolvedUrl && popup) {
+          popup.location.replace(resolvedUrl);
+        }
+      }
+      setSheetStatus(
+        `Form ${ticket.id} dikirim ke Google Sheet & siap diedit online.`,
+      );
+    } catch (err) {
+      console.error("Gagal sinkronisasi ke Google Sheet:", err);
+      setSheetStatus(
+        "Google Sheet terbuka; jika belum ter-update, cek deployment Web App Apps Script.",
+      );
+      if (popup) popup.focus();
+    } finally {
+      setIsOpeningSheet(false);
+      setTimeout(() => setSheetStatus(""), 4500);
+    }
+  };
 
   const renderSheetCanvas = async (sheetEl, activeSignatures = signatures) => {
     await new Promise((r) => setTimeout(r, 140));
@@ -591,6 +839,11 @@ export default function FormPreviewModal({
       logging: false,
       ignoreElements: (el) => el.classList?.contains("no-print"),
       onclone: (clonedDoc) => {
+        // Sembunyikan semua elemen .no-print agar label "+ Klik TTD" / tombol "Hapus" tidak ikut tercetak
+        clonedDoc.querySelectorAll(".no-print").forEach((el) => {
+          el.style.display = "none";
+        });
+
         clonedDoc.querySelectorAll("style").forEach((styleTag) => {
           if (styleTag.textContent) {
             styleTag.textContent = replaceModernColors(
@@ -635,7 +888,6 @@ export default function FormPreviewModal({
           }
         });
 
-        // Biarkan SVG/ApprovalBadgeRenderer ter-render; jika slot hanya berupa dataURL biasa tanpa meta, pastikan img terpasang
         clonedDoc.querySelectorAll("[data-sig-key]").forEach((slotEl) => {
           const key = slotEl.getAttribute("data-sig-key");
           const dataUrl = activeSignatures?.[key];
@@ -698,667 +950,6 @@ export default function FormPreviewModal({
     return canvas;
   };
 
-  const handleDownloadExcel = async () => {
-    setIsExportingExcel(true);
-    try {
-      const saved = loadSavedPreviewState(ticket.id) || {};
-      const activeSignatures = {
-        ...(ticket?.signatures || {}),
-        ...(saved?.signatures || {}),
-        ...signatures,
-      };
-      const activeMetas = {
-        ...(ticket?.approvalMetas || {}),
-        ...(saved?.approvalMetas || {}),
-        ...approvalMetas,
-      };
-      const activeEngNames = {
-        admin: engNames.admin ?? saved?.engNames?.admin ?? ticket?.engAdmin ?? "",
-        supervisor:
-          engNames.supervisor ??
-          saved?.engNames?.supervisor ??
-          ticket?.engSupervisor ??
-          defaultEngSpv,
-        chief:
-          engNames.chief ??
-          saved?.engNames?.chief ??
-          ticket?.engChief ??
-          defaultEngChief,
-        managerHrd:
-          engNames.managerHrd ??
-          saved?.engNames?.managerHrd ??
-          ticket?.engManagerHrd ??
-          defaultEngHrd,
-        presidentDirector:
-          engNames.presidentDirector ??
-          saved?.engNames?.presidentDirector ??
-          ticket?.engPresidentDirector ??
-          defaultPresDir,
-      };
-      const activeNote =
-        signedBy ?? saved?.signedBy ?? ticket?.divisionHeadSignedBy ?? "";
-
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Work Order", {
-        views: [{ showGridLines: true }],
-        pageSetup: {
-          paperSize: 9,
-          orientation: "portrait",
-          fitToPage: true,
-          fitToWidth: 1,
-          fitToHeight: 1,
-          margins: {
-            left: 0.25,
-            right: 0.25,
-            top: 0.25,
-            bottom: 0.25,
-            header: 0.1,
-            footer: 0.1,
-          },
-        },
-      });
-
-      ws.columns = [
-        { width: 12 },
-        { width: 20 },
-        { width: 16 },
-        { width: 16 },
-        { width: 16 },
-        { width: 16 },
-        { width: 18 },
-        { width: 20 },
-      ];
-
-      const thinBorder = {
-        top: { style: "thin", color: { argb: "FF000000" } },
-        left: { style: "thin", color: { argb: "FF000000" } },
-        bottom: { style: "thin", color: { argb: "FF000000" } },
-        right: { style: "thin", color: { argb: "FF000000" } },
-      };
-
-      const softGreenFill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FFD1FAE5" },
-      };
-
-      const softSlateFill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FFF1F5F9" },
-      };
-
-      const styleRange = (r1, c1, r2, c2, opts = {}) => {
-        for (let r = r1; r <= r2; r++) {
-          for (let c = c1; c <= c2; c++) {
-            const cell = ws.getCell(r, c);
-            cell.border = thinBorder;
-            cell.font = {
-              name: "Arial",
-              size: opts.fontSize || 9.5,
-              bold: Boolean(opts.bold),
-              color: { argb: "FF000000" },
-            };
-            cell.alignment = {
-              vertical: opts.vertical || "middle",
-              horizontal: opts.horizontal || "left",
-              wrapText: opts.wrapText !== false,
-            };
-            if (opts.fill) {
-              cell.fill = opts.fill;
-            }
-          }
-        }
-      };
-
-      const hasCustomLogo =
-        settings?.brandSymbol === "custom" && settings?.customLogoDataUrl;
-
-      ws.mergeCells("A1:B3");
-      ws.getCell("A1").value = hasCustomLogo ? `\n\n${companyName}` : companyName;
-      styleRange(1, 1, 3, 2, {
-        bold: true,
-        fontSize: 10,
-        horizontal: "center",
-        vertical: hasCustomLogo ? "bottom" : "middle",
-      });
-      if (hasCustomLogo) {
-        addBase64ImageToExcel(
-          wb,
-          ws,
-          settings.customLogoDataUrl,
-          1,
-          1,
-          100,
-          30,
-          0.35,
-          0.1,
-        );
-      }
-
-      ws.mergeCells("C1:F1");
-      ws.getCell("C1").value = "FORMULIR/양식";
-      styleRange(1, 3, 1, 6, { bold: true, fontSize: 10, horizontal: "center" });
-
-      ws.getCell("G1").value = "No. Dokumen";
-      ws.getCell("H1").value = `: ${docNumber}`;
-      styleRange(1, 7, 1, 8, { bold: true, fontSize: 9 });
-
-      ws.mergeCells("C2:F3");
-      ws.getCell("C2").value = "SURAT PERMINTAAN PEKERJAAN/작업 의뢰서";
-      styleRange(2, 3, 3, 6, {
-        bold: true,
-        fontSize: 11,
-        horizontal: "center",
-        vertical: "middle",
-      });
-
-      ws.getCell("G2").value = "Tanggal Terbit";
-      ws.getCell("H2").value = `: ${issueDate}`;
-      styleRange(2, 7, 2, 8, { fontSize: 9 });
-
-      ws.getCell("G3").value = "No. Revisi";
-      ws.getCell("H3").value = `: ${revision}`;
-      styleRange(3, 7, 3, 8, { fontSize: 9 });
-
-      ws.mergeCells("A4:B4");
-      ws.getCell("A4").value = `No. Form: ${ticket.id || ""}`;
-      styleRange(4, 1, 4, 2, { bold: true, fontSize: 9 });
-
-      ws.mergeCells("C4:F4");
-      ws.getCell("C4").value =
-        `Kategori: ${ticket.category || ""} · Lokasi: ${ticket.lineLocation || "-"}`;
-      styleRange(4, 3, 4, 6, { fontSize: 9, horizontal: "right" });
-
-      ws.getCell("G4").value = "Halaman";
-      ws.getCell("H4").value = `: ${pageLabel}`;
-      styleRange(4, 7, 4, 8, { fontSize: 9 });
-
-      ws.getRow(1).height = 19;
-      ws.getRow(2).height = 19;
-      ws.getRow(3).height = 19;
-      ws.getRow(4).height = 20;
-
-      let r = 5;
-      const identities = [
-        ["Name/성명", ticket.requesterName || ""],
-        ["NIP/사번", ticket.requesterNip || ""],
-        ["Departement/부서", cleanDepartment],
-        ["Section과 / 섹션", ticket.section || ticket.lineLocation || ""],
-        ["Request Date/신청일", ticket.requestDate || ticket.createdAt || ""],
-      ];
-
-      const jobTypes = [
-        { label: "Repair/수리", key: "Repair" },
-        { label: "Remove & Install/제거 및 설치", key: "Remove & Install" },
-        { label: "Service/서비스 / 점검", key: "Service" },
-        { label: "Trouble/장애 / 문제", key: "Trouble" },
-      ];
-
-      ws.mergeCells(r, 5, r, 8);
-      ws.getCell(r, 5).value = "Jenis Pekerjaan/작업 유형";
-      styleRange(r, 5, r, 8, {
-        bold: true,
-        horizontal: "center",
-        fill: softSlateFill,
-      });
-
-      for (let i = 0; i < identities.length; i++) {
-        const curRow = r + i;
-        ws.mergeCells(curRow, 1, curRow, 2);
-        ws.getCell(curRow, 1).value = identities[i][0];
-        ws.mergeCells(curRow, 3, curRow, 4);
-        ws.getCell(curRow, 3).value = `: ${identities[i][1]}`;
-        styleRange(curRow, 1, curRow, 4, {
-          bold: i === 2,
-          fontSize: 9,
-          vertical: "middle",
-        });
-
-        if (i < jobTypes.length) {
-          const jtRow = curRow + 1;
-          const checked = ticket.jobType === jobTypes[i].key ? "✓" : "";
-          ws.getCell(jtRow, 5).value = checked;
-          ws.mergeCells(jtRow, 6, jtRow, 8);
-          ws.getCell(jtRow, 6).value = jobTypes[i].label;
-          styleRange(jtRow, 5, jtRow, 8, { fontSize: 9 });
-          ws.getCell(jtRow, 5).alignment = {
-            vertical: "middle",
-            horizontal: "center",
-          };
-          ws.getCell(jtRow, 5).font = { name: "Arial", size: 9, bold: true };
-        }
-        ws.getRow(curRow).height = 18;
-      }
-      ws.getRow(r + identities.length).height = 18;
-
-      r = r + identities.length + 1;
-      ws.mergeCells(r, 1, r, 8);
-      ws.getCell(r, 1).value = "Departement yang meminta :/요청 부서 :";
-      ws.getCell(r, 1).font = { name: "Arial", size: 9, bold: true };
-      ws.getRow(r).height = 16;
-
-      r += 1;
-      const reqHeaders = [
-        "Request By/요청자",
-        "SUPERVISOR",
-        "CHIEF",
-        "MANAGER",
-        "GM",
-      ];
-      const reqNames = [
-        activeMetas.req_by?.signerName || ticket.requesterName || "",
-        activeMetas.req_spv?.signerName || ticket.reqSupervisor || "",
-        activeMetas.req_chief?.signerName || ticket.reqChief || "",
-        activeMetas.req_mgr?.signerName || ticket.reqManager || "",
-        activeMetas.req_gm?.signerName || ticket.reqGm || "",
-      ];
-      const reqSigKeys = ["req_by", "req_spv", "req_chief", "req_mgr", "req_gm"];
-      const spans8 = [
-        [1, 1],
-        [2, 3],
-        [4, 5],
-        [6, 7],
-        [8, 8],
-      ];
-
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = reqHeaders[idx];
-        styleRange(r, s, r, e, {
-          bold: true,
-          fontSize: 9,
-          horizontal: "center",
-          fill: softGreenFill,
-        });
-      });
-      ws.getRow(r).height = 20;
-
-      r += 1;
-      const reqSigRow = r;
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = activeSignatures[reqSigKeys[idx]];
-        if (sig && sig.startsWith("data:image/")) {
-          addBase64ImageToExcel(wb, ws, sig, s, reqSigRow, 100, 38);
-        } else if (activeMetas[reqSigKeys[idx]]) {
-          ws.getCell(r, s).value =
-            `APPROVED (${activeMetas[reqSigKeys[idx]].stampId || "E-SIGN"})`;
-        }
-      });
-      ws.getRow(r).height = 38;
-
-      r += 1;
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = reqNames[idx];
-        styleRange(r, s, r, e, { horizontal: "center", fontSize: 9 });
-      });
-      ws.getRow(r).height = 17;
-
-      r += 1;
-      ws.mergeCells(r, 1, r, 8);
-      ws.getCell(r, 1).value = "Departement yang mengerjalan : /작업 부서 :";
-      ws.getCell(r, 1).font = { name: "Arial", size: 9, bold: true };
-      ws.getRow(r).height = 16;
-
-      r += 1;
-      const engHeaders = [
-        "Admin",
-        "SUPERVISOR",
-        "CHIEF",
-        "MANAGER HRD",
-        "PRESIDENT DIRECTOR",
-      ];
-      const engNameValues = [
-        activeEngNames.admin,
-        activeEngNames.supervisor,
-        activeEngNames.chief,
-        activeEngNames.managerHrd,
-        activeEngNames.presidentDirector,
-      ];
-      const engSigKeys = [
-        "eng_admin",
-        "eng_spv",
-        "eng_chief",
-        "eng_hrd",
-        "eng_presdir",
-      ];
-
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = engHeaders[idx];
-        styleRange(r, s, r, e, {
-          bold: true,
-          fontSize: 9,
-          horizontal: "center",
-          fill: softGreenFill,
-        });
-      });
-      ws.getRow(r).height = 20;
-
-      r += 1;
-      const engSigRow = r;
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = activeSignatures[engSigKeys[idx]];
-        if (sig && sig.startsWith("data:image/")) {
-          addBase64ImageToExcel(wb, ws, sig, s, engSigRow, 100, 38);
-        } else if (activeMetas[engSigKeys[idx]]) {
-          ws.getCell(r, s).value =
-            `APPROVED (${activeMetas[engSigKeys[idx]].stampId || "E-SIGN"})`;
-        }
-      });
-      ws.getRow(r).height = 38;
-
-      r += 1;
-      spans8.forEach(([s, e], idx) => {
-        if (s !== e) ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = engNameValues[idx];
-        styleRange(r, s, r, e, {
-          horizontal: "center",
-          fontSize: 9,
-          bold: idx === 4,
-        });
-      });
-      ws.getRow(r).height = 17;
-
-      r += 1;
-      ws.mergeCells(r, 1, r, 4);
-      ws.getCell(r, 1).value = "Description/Photo/Layout/설명 / 사진 / 배치도";
-      styleRange(r, 1, r, 4, {
-        bold: true,
-        fontSize: 9,
-        horizontal: "center",
-        fill: softSlateFill,
-      });
-
-      ws.mergeCells(r, 5, r, 8);
-      ws.getCell(r, 5).value = "Uraian Pekerjaan & Penerima";
-      styleRange(r, 5, r, 8, {
-        bold: true,
-        fontSize: 9,
-        horizontal: "center",
-        fill: softSlateFill,
-      });
-      ws.getRow(r).height = 18;
-
-      r += 1;
-      const detailRow = r;
-      ws.mergeCells(detailRow, 1, detailRow, 4);
-      ws.getCell(detailRow, 1).value = ticket.photoDataUrl
-        ? ""
-        : ticket.layoutNote || "";
-      styleRange(detailRow, 1, detailRow, 4, { fontSize: 9, vertical: "top" });
-      if (ticket.photoDataUrl) {
-        addBase64ImageToExcel(
-          wb,
-          ws,
-          ticket.photoDataUrl,
-          1,
-          detailRow,
-          200,
-          52,
-        );
-      }
-
-      const execText =
-        ticket.executorType === "Team Engineer"
-          ? "[✓] Team Engineer   [ ] Vendor"
-          : ticket.executorType === "Vendor"
-            ? "[ ] Team Engineer   [✓] Vendor"
-            : "[ ] Team Engineer   [ ] Vendor";
-      const descText = [
-        ticket.description || "",
-        `Status: ${ticket.status || "-"} | Prioritas: ${ticket.priority || "-"}`,
-        `Penerima: ${ticket.receiverName || ticket.assignedPic || "-"} | Tgl/Jam: ${ticket.receivedDate || "-"} ${ticket.receivedTime || ""}`,
-        `Pelaksana: ${execText}`,
-        activeNote ? `Catatan: ${activeNote}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      ws.mergeCells(detailRow, 5, detailRow, 8);
-      ws.getCell(detailRow, 5).value = descText;
-      styleRange(detailRow, 5, detailRow, 8, { fontSize: 9, vertical: "top" });
-      ws.getRow(detailRow).height = 64;
-
-      r += 1;
-      ws.mergeCells(r, 1, r, 8);
-      ws.getCell(r, 1).value = "Man Power Team Engineer / 엔지니어 투입 인원";
-      styleRange(r, 1, r, 8, {
-        bold: true,
-        fontSize: 9,
-        horizontal: "center",
-        fill: softSlateFill,
-      });
-      ws.getRow(r).height = 18;
-
-      r += 1;
-      const mpHeaders = [
-        "No",
-        "Nama / 성명",
-        "NIP / 사번",
-        "Tanggal / 일자",
-        "Mulai",
-        "Selesai",
-        "Total Jam",
-        "Paraf / 서명",
-      ];
-      mpHeaders.forEach((h, idx) => {
-        ws.getCell(r, idx + 1).value = h;
-      });
-      styleRange(r, 1, r, 8, { bold: true, fontSize: 9, horizontal: "center" });
-      ws.getRow(r).height = 18;
-
-      manPowerRows.forEach((row, idx) => {
-        r += 1;
-        const vals = [
-          idx + 1,
-          row.name || "",
-          row.nip || "",
-          row.date || "",
-          row.startTime || "",
-          row.endTime || "",
-          row.total || "",
-          row.sign || "",
-        ];
-        vals.forEach((v, cIdx) => {
-          ws.getCell(r, cIdx + 1).value = v;
-        });
-        styleRange(r, 1, r, 8, { fontSize: 9 });
-        [1, 5, 6, 7, 8].forEach((colIdx) => {
-          ws.getCell(r, colIdx).alignment = {
-            vertical: "middle",
-            horizontal: "center",
-          };
-        });
-        ws.getRow(r).height = 16;
-      });
-
-      r += 1;
-      ws.mergeCells(r, 1, r, 8);
-      ws.getCell(r, 1).value = "Material yang terpakai/사용 자재 / 소모품";
-      styleRange(r, 1, r, 8, {
-        bold: true,
-        fontSize: 9,
-        horizontal: "center",
-        fill: softSlateFill,
-      });
-      ws.getRow(r).height = 18;
-
-      r += 1;
-      ws.getCell(r, 1).value = "No/번호";
-      ws.getCell(r, 2).value = "Material/자재명";
-      ws.getCell(r, 3).value = "Qty/수량";
-      ws.getCell(r, 4).value = "Unit/단위";
-      ws.mergeCells(r, 5, r, 6);
-      ws.getCell(r, 5).value = "Description/설명";
-      ws.getCell(r, 7).value = "Remark/비고";
-      ws.getCell(r, 8).value = "Paraf Warehouse/창고 확인 서명";
-      styleRange(r, 1, r, 8, {
-        bold: true,
-        fontSize: 8.5,
-        horizontal: "center",
-      });
-      ws.getRow(r).height = 20;
-
-      materialRows.forEach((mat, idx) => {
-        r += 1;
-        ws.getCell(r, 1).value = idx + 1;
-        ws.getCell(r, 2).value = mat.name || "";
-        ws.getCell(r, 3).value = mat.qty || "";
-        ws.getCell(r, 4).value = mat.unit || "";
-        ws.mergeCells(r, 5, r, 6);
-        ws.getCell(r, 5).value = mat.description || "";
-        ws.getCell(r, 7).value = mat.remark || "";
-        ws.getCell(r, 8).value = mat.whSign || "";
-
-        styleRange(r, 1, r, 8, { fontSize: 9 });
-        [1, 3, 4, 8].forEach((colIdx) => {
-          ws.getCell(r, colIdx).alignment = {
-            vertical: "middle",
-            horizontal: "center",
-          };
-        });
-        ws.getRow(r).height = 16;
-      });
-
-      r += 1;
-      ws.mergeCells(r, 1, r, 8);
-      ws.getCell(r, 1).value =
-        "Diisi Apabila Dikerjakan Oleh Team Vendor/외부 업체(벤더)가 작업한 경우 작성";
-      styleRange(r, 1, r, 8, {
-        bold: true,
-        fontSize: 9,
-        horizontal: "center",
-        fill: softGreenFill,
-      });
-      ws.getRow(r).height = 18;
-
-      r += 1;
-      const vendorSigRow = r;
-      const vendorSpans = [
-        { s: 1, e: 2, key: "vendor_sec" },
-        { s: 3, e: 5, key: "vendor_proj" },
-        { s: 6, e: 8, key: "vendor_pic" },
-      ];
-      vendorSpans.forEach(({ s, e, key }) => {
-        ws.mergeCells(r, s, r, e);
-        styleRange(r, s, r, e, { horizontal: "center" });
-        const sig = activeSignatures[key];
-        if (sig && sig.startsWith("data:image/")) {
-          addBase64ImageToExcel(wb, ws, sig, s, vendorSigRow, 120, 40);
-        } else if (activeMetas[key]) {
-          ws.getCell(r, s).value =
-            `APPROVED (${activeMetas[key].stampId || "E-SIGN"})`;
-        }
-      });
-      ws.getRow(r).height = 42;
-
-      r += 1;
-      const vendorLabels = [
-        `Section Head${ticket.vendorSectionHead ? ` (${ticket.vendorSectionHead})` : ""}`,
-        `Project Section head${ticket.vendorProjectHead ? ` (${ticket.vendorProjectHead})` : ""}`,
-        `Vendor${ticket.vendorName ? ` (${ticket.vendorName})` : ""}`,
-      ];
-      vendorSpans.forEach(({ s, e }, idx) => {
-        ws.mergeCells(r, s, r, e);
-        ws.getCell(r, s).value = vendorLabels[idx];
-        styleRange(r, s, r, e, { bold: true, fontSize: 9, horizontal: "center" });
-      });
-      ws.getRow(r).height = 17;
-
-      const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const safeId = String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_");
-      a.href = url;
-      a.download = `WO_${safeId}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } finally {
-      setIsExportingExcel(false);
-    }
-  };
-
-  const handleDownloadPdfDirect = async () => {
-    const saved = loadSavedPreviewState(ticket.id);
-    const persistedHash = computeSignaturesHash(saved?.signatures || {});
-    const isActuallySaved =
-      currentSigHash !== "" &&
-      savedSigHash !== "" &&
-      savedSigHash === currentSigHash &&
-      persistedHash === currentSigHash;
-
-    if (missingRequirements.length > 0 || !isActuallySaved) {
-      showApprovalBlockedAlert("diunduh sebagai PDF");
-      return;
-    }
-
-    const sheetEl = printAreaRef.current;
-    if (!sheetEl) return;
-
-    const latestSignatures = {
-      ...(saved?.signatures || {}),
-      ...signatures,
-    };
-
-    setIsExportingPdf(true);
-    try {
-      const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 4;
-      const maxWidth = pageWidth - margin * 2;
-      const maxHeight = pageHeight - margin * 2;
-
-      let renderWidth = maxWidth;
-      let renderHeight = (canvas.height * renderWidth) / canvas.width;
-
-      if (renderHeight > maxHeight) {
-        renderHeight = maxHeight;
-        renderWidth = (canvas.width * renderHeight) / canvas.height;
-      }
-
-      const offsetX = Math.max(margin, (pageWidth - renderWidth) / 2);
-      const offsetY = Math.max(margin, (pageHeight - renderHeight) / 2);
-
-      pdf.addImage(
-        imgData,
-        "PNG",
-        offsetX,
-        offsetY,
-        renderWidth,
-        renderHeight,
-        undefined,
-        "FAST",
-      );
-
-      const safeId = String(ticket.id || "WO").replace(/[^a-zA-Z0-9_-]/g, "_");
-      pdf.save(`WO_${safeId}.pdf`);
-    } catch (err) {
-      console.error("Gagal export PDF:", err);
-      alert(`Gagal membuat PDF: ${err?.message || "Unknown error"}`);
-    } finally {
-      setIsExportingPdf(false);
-    }
-  };
-
   const handlePrintDirect = async () => {
     const saved = loadSavedPreviewState(ticket.id);
     const persistedHash = computeSignaturesHash(saved?.signatures || {});
@@ -1385,37 +976,117 @@ export default function FormPreviewModal({
     };
 
     setIsPreparingPrint(true);
+    let printFrame = null;
+
     try {
       const canvas = await renderSheetCanvas(sheetEl, latestSignatures);
       const imgUrl = canvas.toDataURL("image/png");
       setPrintPreviewUrl(imgUrl);
 
-      const imgEl = new Image();
-      imgEl.src = imgUrl;
-      if (imgEl.decode) {
-        await imgEl.decode().catch(() => {});
-      }
-
-      document.body.classList.add("wo-is-printing");
-
-      const cleanup = () => {
-        document.body.classList.remove("wo-is-printing");
-        window.removeEventListener("afterprint", cleanup);
-      };
-      window.addEventListener("afterprint", cleanup);
-
-      await new Promise((r) => setTimeout(r, 140));
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          window.print();
-          setTimeout(() => {
-            cleanup();
-            setIsPreparingPrint(false);
-          }, 1000);
-        });
+      printFrame = document.createElement("iframe");
+      printFrame.setAttribute("aria-hidden", "true");
+      Object.assign(printFrame.style, {
+        position: "fixed",
+        left: "0",
+        top: "0",
+        width: "210mm",
+        height: "297mm",
+        opacity: "0",
+        pointerEvents: "none",
+        border: "0",
+        zIndex: "-1",
       });
+      document.body.appendChild(printFrame);
+
+      const frameWin = printFrame.contentWindow;
+      const doc = frameWin?.document;
+      if (doc && frameWin) {
+        doc.open();
+        doc.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Work Order ${ticket.id || ""}</title>
+    <style>
+      @page {
+        size: A4 portrait;
+        margin: 4mm;
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+      img {
+        display: block;
+        width: 100%;
+        max-width: 200mm;
+        max-height: 286mm;
+        height: auto;
+        object-fit: contain;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="wo-print-img" src="${imgUrl}" alt="Work Order ${ticket.id || ""}" />
+  </body>
+</html>`);
+        doc.close();
+
+        const frameImg = doc.getElementById("wo-print-img");
+        if (frameImg && !frameImg.complete) {
+          await new Promise((resolve) => {
+            frameImg.onload = resolve;
+            frameImg.onerror = resolve;
+            setTimeout(resolve, 1500);
+          });
+        }
+        if (frameImg?.decode) {
+          await frameImg.decode().catch(() => {});
+        }
+
+        await new Promise((r) => setTimeout(r, 120));
+
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          frameWin.removeEventListener("afterprint", cleanup);
+          printFrame?.remove();
+          setIsPreparingPrint(false);
+        };
+
+        frameWin.addEventListener("afterprint", cleanup);
+        frameWin.focus();
+        frameWin.print();
+        setTimeout(cleanup, 2500);
+      } else {
+        document.body.classList.add("wo-is-printing");
+        const cleanup = () => {
+          document.body.classList.remove("wo-is-printing");
+          window.removeEventListener("afterprint", cleanup);
+        };
+        window.addEventListener("afterprint", cleanup);
+        window.print();
+        setTimeout(() => {
+          cleanup();
+          setIsPreparingPrint(false);
+        }, 1000);
+      }
     } catch (err) {
       console.error("Gagal menyiapkan print:", err);
+      printFrame?.remove();
       document.body.classList.remove("wo-is-printing");
       setIsPreparingPrint(false);
       window.print();
@@ -1433,9 +1104,9 @@ export default function FormPreviewModal({
         @media print {
           @page {
             size: A4 portrait;
-            margin: 5mm;
+            margin: 4mm;
           }
-- {
+          * {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -1443,11 +1114,13 @@ export default function FormPreviewModal({
             background: #ffffff !important;
             margin: 0 !important;
             padding: 0 !important;
-            width: 100% !important;
-            height: 100% !important;
-            max-height: 287mm !important;
+            width: 210mm !important;
+            min-width: 0 !important;
+            max-width: 210mm !important;
+            height: 297mm !important;
             overflow: hidden !important;
           }
+          body.wo-is-printing #root,
           body.wo-is-printing > *:not(#wo-print-snapshot) {
             display: none !important;
           }
@@ -1457,29 +1130,23 @@ export default function FormPreviewModal({
             justify-content: center !important;
             position: fixed !important;
             inset: 0 !important;
-            width: 100% !important;
-            height: 100% !important;
-            max-height: 287mm !important;
+            width: 100vw !important;
+            height: 100vh !important;
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
             overflow: hidden !important;
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            break-before: avoid !important;
-            break-after: avoid !important;
+            z-index: 2147483647 !important;
           }
           #wo-print-snapshot img {
             display: block !important;
             opacity: 1 !important;
             width: auto !important;
             height: auto !important;
-            max-width: 196mm !important;
-            max-height: 278mm !important;
+            max-width: 200mm !important;
+            max-height: 286mm !important;
             object-fit: contain !important;
             margin: 0 auto !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
           }
         }
       `}</style>
@@ -1495,7 +1162,6 @@ export default function FormPreviewModal({
           document.body,
         )}
 
-      {/* Jendela Khusus Signature Studio */}
       <SignatureModal
         isOpen={Boolean(activeSigModal)}
         onClose={() => setActiveSigModal(null)}
@@ -1509,7 +1175,6 @@ export default function FormPreviewModal({
       />
 
       <div className="wo-modal-card m-auto bg-white rounded-2xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden">
-        {/* Toolbar Preview */}
         <div className="no-print bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
@@ -1571,39 +1236,18 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={handleDownloadExcel}
-              disabled={isExportingExcel}
+              onClick={handleOpenInGoogleSheet}
+              disabled={isOpeningSheet}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-sm"
             >
-              <FileSpreadsheet className="w-4 h-4" />
-              {isExportingExcel ? "Membuat Excel..." : "Excel (.xlsx)"}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadPdfDirect}
-              disabled={isExportingPdf}
-              title={
-                canPrint
-                  ? "Download PDF"
-                  : !isSignaturesSaved
-                    ? "Simpan TTD elektronik terlebih dahulu"
-                    : `Belum lengkap: ${formattedMissing.join(", ")}`
-              }
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold cursor-pointer shadow-sm disabled:opacity-60 ${
-                canPrint
-                  ? "bg-teal-600 hover:bg-teal-500"
-                  : "bg-slate-600 hover:bg-slate-500"
-              }`}
-            >
-              <Download className="w-4 h-4" />
-              {isExportingPdf ? "Membuat PDF..." : "Download PDF"}
+              <ExternalLink className="w-4 h-4" />
+              {isOpeningSheet ? "Membuka Sheet..." : "Google Sheet"}
             </button>
 
             <button
               type="button"
               onClick={handlePrintDirect}
-              disabled={isPreparingPrint || isExportingPdf}
+              disabled={isPreparingPrint}
               title={
                 canPrint
                   ? "Siap di-print"
@@ -1623,15 +1267,16 @@ export default function FormPreviewModal({
 
             <button
               type="button"
-              onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+              onClick={handleCloseAndNotify}
+              disabled={isClosingWithWa}
+              title="Konfirmasi selesai TTD & kirim notifikasi WhatsApp"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Status TTD, Peringatan Aturan Main & Catatan tambahan */}
         <div className="no-print bg-teal-50/70 border-b border-teal-200 px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-col gap-1">
             <span className="text-teal-950 font-medium">
@@ -1639,11 +1284,16 @@ export default function FormPreviewModal({
                 ? "Klik kotak TTD mana saja untuk membuka Signature Studio (coret, drag-drop gambar, stempel departemen, QR, atau pilih dari bar samping)."
                 : "Mode TTD Manual aktif: kotak TTD tersimpan tetap ditampilkan (aktifkan TTD Elektronik untuk mengisi/mengubah)."}
             </span>
+            {sheetStatus ? (
+              <span className="text-emerald-800 font-semibold">
+                {sheetStatus}
+              </span>
+            ) : null}
             {!canPrint ? (
               <span className="inline-flex items-start gap-1.5 text-amber-950 font-medium leading-snug">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
                 <span>
-                  <strong>Cetak & PDF dikunci.</strong>{" "}
+                  <strong>Cetak dikunci.</strong>{" "}
                   {!isSignaturesSaved ? (
                     <>
                       Simpan TTD elektronik terlebih dahulu (klik{" "}
@@ -1654,8 +1304,8 @@ export default function FormPreviewModal({
                     <>
                       Lengkapi TTD elektronik Peminta (<strong>Request By</strong>;
                       SUPERVISOR–GM boleh manual) dan informasikan{" "}
-                      <strong>Team Engineering</strong> agar melengkapi data &
-                      TTD s/d <strong>Chief</strong>.{" "}
+                      <strong>Team Engineering</strong> agar melengkapi data
+                      & TTD s/d <strong>Chief</strong>.{" "}
                       <span className="font-semibold">
                         Belum lengkap: {formattedMissing.join(", ")}.
                       </span>{" "}
@@ -1667,8 +1317,7 @@ export default function FormPreviewModal({
             ) : (
               <span className="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                TTD tersimpan & persetujuan lengkap — dokumen siap dicetak
-                atau diunduh sebagai PDF.
+                TTD tersimpan & persetujuan lengkap — dokumen siap dicetak.
               </span>
             )}
           </div>
@@ -1681,13 +1330,11 @@ export default function FormPreviewModal({
           />
         </div>
 
-        {/* Lembar Form */}
         <div className="wo-sheet-scroll p-3 sm:p-6 overflow-x-auto bg-slate-100/70">
           <div
             ref={printAreaRef}
             className="wo-sheet min-w-[780px] mx-auto bg-white text-black border-2 border-black p-3 text-[10px] leading-snug"
           >
-            {/* 1. KOP STANDAR IATF */}
             <table className="w-full border-collapse border border-black mb-2">
               <tbody>
                 <tr>
@@ -1755,7 +1402,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 2. IDENTITAS PEMOHON & JENIS PEKERJAAN */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <tbody>
                 <tr>
@@ -1854,7 +1500,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3. TTD YANG MEMINTA */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang meminta :/요청 부서 :
             </div>
@@ -1923,7 +1568,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 3B. TTD YANG DIMINTA / MENGERJAKAN */}
             <div className="text-[9.5px] font-semibold mb-1">
               Departement yang mengerjalan : /작업 부서 :
             </div>
@@ -2029,7 +1673,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 4. URAIAN PEKERJAAN & FOTO / LAYOUT */}
             <table className="w-full border-collapse border border-black mb-2 text-[9.5px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2068,7 +1711,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 5A. MAN POWER */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2136,7 +1778,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 5B. MATERIAL TERPAKAI */}
             <table className="w-full border-collapse border border-black mb-2 text-[9px]">
               <thead>
                 <tr className="bg-slate-100">
@@ -2200,7 +1841,6 @@ export default function FormPreviewModal({
               </tbody>
             </table>
 
-            {/* 6. BLOK KHUSUS DIKERJAKAN OLEH VENDOR */}
             <table className="w-full border-collapse border border-black text-[9.5px]">
               <tbody>
                 <tr className="bg-emerald-100/80">
@@ -2263,5 +1903,3 @@ export default function FormPreviewModal({
     </div>
   );
 }
-
-
